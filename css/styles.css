@@ -2741,3 +2741,136 @@ textarea {
     to { transform: translateX(0); }
   }
 }
+
+/* ==========================================================================
+   17. FinRA polish layer (elegance pass)
+   ========================================================================== */
+
+/* Soft ambient background so cards float above it */
+body {
+  background:
+    radial-gradient(900px 480px at 100% -10%, var(--brand-glow), transparent 60%),
+    radial-gradient(700px 400px at -10% 110%, rgba(67, 56, 202, 0.10), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+/* Cards: finer border, gentle lift on hover (desktop pointers only) */
+.card { border: 1px solid var(--line); }
+@media (hover: hover) {
+  .dash-metric-card:hover, .dash-chart-card:hover, .dash-cats-card:hover,
+  .dash-recent-card:hover, .dash-savings-card:hover {
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow);
+  }
+}
+
+/* Hero: decorative glow circles + readable badge in both themes */
+.dash-hero-card::before, .dash-hero-card::after {
+  content: ""; position: absolute; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(255,255,255,0.22), transparent 70%);
+}
+.dash-hero-card::before { width: 320px; height: 320px; right: -90px; top: -140px; }
+.dash-hero-card::after  { width: 220px; height: 220px; left: 30%; bottom: -150px; opacity: .6; }
+.dash-hero-card > * { position: relative; z-index: 1; }
+.dash-hero-v { font-size: 2.5rem; }
+.dash-hero-badge, .dash-hero-badge.pos, .dash-hero-badge.neg {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.35);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+.dash-hero-badge.neg { background: rgba(239, 68, 68, 0.55); border-color: rgba(255,255,255,0.35); }
+.dash-hero-badge.pos { background: rgba(16, 185, 129, 0.55); border-color: rgba(255,255,255,0.35); }
+
+/* Metric cards: coloured accent edge */
+.dash-metric-card { position: relative; overflow: hidden; }
+.dash-metric-card::before {
+  content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--brand);
+}
+.dash-metrics-grid .dash-metric-card:nth-child(1)::before { background: var(--ok); }
+.dash-metrics-grid .dash-metric-card:nth-child(2)::before { background: var(--danger); }
+.dash-metrics-grid .dash-metric-card:nth-child(3)::before { background: var(--info); }
+.dash-metrics-grid .dash-metric-card:nth-child(4)::before { background: var(--warn); }
+
+/* Grid rows size to content instead of stretching empty cards */
+.dash-grid-2 { align-items: start; }
+
+/* Chart header stacks neatly; note never squeezes the title */
+.dash-chart-card .dash-card-head { flex-wrap: wrap; align-items: baseline; }
+.dash-chart-card .dash-card-head .muted { text-align: right; flex: 1 1 auto; }
+
+/* Recent transactions: round icon + aligned columns */
+.dash-recent-ico {
+  flex: 0 0 auto; width: 38px; height: 38px; border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 800; font-size: 1.05rem;
+}
+.dash-recent-row[data-type="Income"] .dash-recent-ico,
+.dash-recent-row[data-type="Deposit"] .dash-recent-ico { background: var(--ok-bg); color: var(--ok); }
+.dash-recent-row[data-type="Expense"] .dash-recent-ico,
+.dash-recent-row[data-type="Withdrawal"] .dash-recent-ico { background: var(--danger-bg); color: var(--danger); }
+.dash-recent-title, .dash-recent-sub {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dash-recent-info { flex: 1 1 auto; }
+.dash-recent-left { flex: 1 1 auto; }
+
+/* Category bars: rounder, with a soft gradient */
+.bar-track { height: 8px; border-radius: 999px; }
+.bar-fill { border-radius: 999px; }
+.bar-fill.exp { background: linear-gradient(90deg, var(--danger), #fb923c); }
+.bar-fill.inc { background: linear-gradient(90deg, var(--ok), var(--info)); }
+
+/* Desktop nav: brand glow on the active item */
+@media (min-width: 900px) {
+  .nav-item.active { box-shadow: 0 6px 18px var(--brand-glow); }
+  .topbar h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+}
+
+/* Phone: month bar spans the row, hero badge sits under the amount */
+@media (max-width: 520px) {
+  .dash-month-bar { width: 100%; justify-content: space-between; }
+  .dash-hero-top { flex-direction: column; gap: 10px; }
+  .dash-hero-k { font-size: 0.74rem; }
+  .dash-hero-v { font-size: 2rem; }
+  .dash-greeting { font-size: 1.3rem; }
+}
+
+/* Keyboard focus ring everywhere */
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* Grid children may shrink: long text ellipsises instead of widening the page */
+.dash-grid-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.dash-metrics-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.dash-grid-2 > .card, .dash-metric-card, .dash-recent-row, .dash-recent-left, .dash-recent-info { min-width: 0; }
+.dash-savings-list .list-row { align-items: center; }
+.dash-savings-list .list-main { min-width: 0; flex: 1 1 auto; }
+.dash-savings-list .total-line { margin-top: 8px; }
+@media (max-width: 899px) {
+  .dash-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .dash-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Summary tiles: amounts never break across lines */
+.tile { min-width: 0; }
+.tile-v { white-space: nowrap; }
+@media (max-width: 520px) {
+  .tiles .tile { padding: 10px 10px; }
+  .tiles .tile-v { font-size: 0.95rem; letter-spacing: -0.03em; }
+  .tiles.four .tile-v { font-size: 0.95rem; }
+}
+
+/* Sidebar tagline stays short */
+.nav-brand-sub { max-width: 150px; }
+
+/* Recent transactions: allow two lines of detail on narrow screens instead of cutting the date */
+@media (max-width: 520px) {
+  .dash-recent-sub {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}

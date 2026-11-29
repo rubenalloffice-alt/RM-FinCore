@@ -39,8 +39,7 @@
   /** Opens the main app and loads what the Add form needs. */
   function enterApp() {
     showScreen('shell');
-    showView('dashboard');
-    DashboardView.load();
+    showView('dashboard');   // this already loads the dashboard once
     EntryForm.load();
     PendingView.refresh();
     if (typeof NotificationsManager !== 'undefined') NotificationsManager.refreshQueue();
@@ -203,6 +202,13 @@
     $('rec-msg').textContent = '';
   }
 
+  /** Turns a number of seconds into short text such as "4 min 30 s". */
+  function waitText(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return (m ? m + ' min ' : '') + (s || !m ? s + ' s' : '').trim();
+  }
+
   function startOtpCountdown(totalSec) {
     clearRecoveryTimers();
     let secLeft = totalSec;
@@ -266,7 +272,7 @@
       $('input-rec-otp').focus();
     } catch (e) {
       if (e.code === 'OTP_RATE_LIMITED' && e.details && e.details.retryAfterSec) {
-        msg.textContent = 'Please wait ' + e.details.retryAfterSec + ' seconds before requesting again.';
+        msg.textContent = 'Please wait ' + waitText(e.details.retryAfterSec) + ' before requesting again.';
       } else {
         msg.textContent = e.message;
       }
@@ -285,7 +291,11 @@
       startResendCooldown(res.cooldownSec || 60);
       Ui.toast('New verification code sent to your email.');
     } catch (e) {
-      msg.textContent = e.message;
+      if (e.code === 'OTP_RATE_LIMITED' && e.details && e.details.retryAfterSec) {
+        msg.textContent = 'Please wait ' + waitText(e.details.retryAfterSec) + ' before requesting again.';
+      } else {
+        msg.textContent = e.message;
+      }
     }
   }
 
@@ -322,6 +332,12 @@
         msg.textContent = 'Wrong code. Attempts left: ' + e.details.attemptsLeft;
       } else {
         msg.textContent = e.message;
+        if (e.code === 'OTP_EXPIRED' || e.code === 'BAD_OTP') {
+          // The code is no longer valid: show the "send code" step again.
+          clearRecoveryTimers();
+          $('rec-otp-step1').hidden = false;
+          $('form-rec-otp').hidden = true;
+        }
       }
     } finally {
       btn.disabled = false;
@@ -359,6 +375,9 @@
     } catch (e) {
       if (e.code === 'BAD_RECOVERY_KEY' && e.details && e.details.attemptsLeft !== undefined) {
         msg.textContent = 'Wrong Master Key. Attempts left: ' + e.details.attemptsLeft;
+      } else if (e.code === 'LOCKED') {
+        msg.textContent = 'Too many wrong keys. Try again in about ' +
+          Math.ceil(((e.details && e.details.retryAfterSec) || 900) / 60) + ' minutes.';
       } else {
         msg.textContent = e.message;
       }

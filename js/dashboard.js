@@ -72,14 +72,15 @@ const DashboardView = (function () {
     const badgeEl = $('dash-hero-badge');
     if (!totals) {
       balEl.textContent = '\u09F3 0.00';
-      badgeEl.textContent = '0% Saved';
+      badgeEl.textContent = '0% saved';
+      badgeEl.className = 'dash-hero-badge';
       return;
     }
 
     balEl.textContent = taka(totals.netSaved);
     if (totals.income > 0) {
       const rate = Math.round((totals.netSaved / totals.income) * 100);
-      badgeEl.textContent = (rate >= 0 ? '+' : '') + rate + '% Saved this month';
+      badgeEl.textContent = (rate >= 0 ? '\u25B2 ' : '\u25BC ') + Math.abs(rate) + '% saved';
       badgeEl.className = 'dash-hero-badge ' + (rate >= 0 ? 'pos' : 'neg');
     } else {
       badgeEl.textContent = totals.netSaved >= 0 ? 'Balanced' : 'Deficit';
@@ -213,12 +214,13 @@ const DashboardView = (function () {
       row.dataset.type = e.type;
 
       const left = make('div', 'dash-recent-left');
-      const badge = make('span', 'chip', e.type);
+      const badge = make('span', 'dash-recent-ico', plus ? '\u2193' : '\u2191');
+      badge.title = e.type;
       left.appendChild(badge);
 
       const info = make('div', 'dash-recent-info');
       info.appendChild(make('div', 'dash-recent-title', (isSavings ? e.institution : e.category) || 'Transaction'));
-      info.appendChild(make('div', 'dash-recent-sub', e.date + (e.details ? ' \u00B7 ' + e.details : '')));
+      info.appendChild(make('div', 'dash-recent-sub', e.type + ' \u00B7 ' + e.date + (e.details ? ' \u00B7 ' + e.details : '')));
       left.appendChild(info);
       row.appendChild(left);
 
@@ -258,6 +260,13 @@ const DashboardView = (function () {
 
       box.appendChild(row);
     });
+
+    if (typeof balances.totalBalance === 'number') {
+      const total = make('div', 'total-line');
+      total.appendChild(make('span', '', 'Total savings'));
+      total.appendChild(make('span', balances.totalBalance < 0 ? 'neg' : '', taka(balances.totalBalance)));
+      box.appendChild(total);
+    }
   }
 
   const CACHE_TTL_MS = 180000; // 3 minutes quick cache
@@ -371,6 +380,7 @@ const DashboardView = (function () {
   }
 
   function clear() {
+    invalidateCache();   // never keep the previous session's numbers after a log out
     renderHero(null);
     renderMetrics(null);
     $('dash-daily-chart').textContent = '';

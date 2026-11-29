@@ -424,6 +424,7 @@ const ReportsView = (function () {
 
   /** Forgets everything on the screen (used when locking). */
   function clear() {
+    invalidateCache();
     seq++;
     month = currentMonth();
     $('r-status').textContent = '';

@@ -353,6 +353,12 @@ const ExcelTools = (function () {
       busy = false;
       $('btn-import-go').disabled = false;
       $('btn-import-pick').disabled = false;
+      // Even a partly finished import changed the data: stale screens must reload.
+      if (imported > 0) {
+        if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
+        if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
+        if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
+      }
     }
   }
 
