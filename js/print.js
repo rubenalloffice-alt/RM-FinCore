@@ -1,7 +1,7 @@
 /**
  * Report printing: the "Save as PDF" button on the Reports tab opens the
  * browser's print dialog (choose "Save as PDF" as the printer). The page
- * title is set to "My Finance - Report <month>" while printing, so the
+ * title is set to "RM FinCore - Report <month>" while printing, so the
  * saved PDF gets a clear file name. Print layout comes from css/print.css.
  * No data leaves the device.
  */
@@ -11,18 +11,33 @@
   if (!btn) return;
 
   btn.addEventListener('click', function () {
-    const label = $('r-label').textContent;
+    const rawLabel = $('r-label') ? $('r-label').textContent : '';
+    const label = rawLabel.replace(/\s*[\u25BE\u25BC]\s*$/, '').trim() || 'Monthly';
     const oldTitle = document.title;
     const printed = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-    $('r-print-sub').textContent = 'Your Money. One Clear View.  |  Monthly report: ' + label + '  |  Printed ' + printed;
+    const subEl = $('r-print-sub');
+    if (subEl) {
+      subEl.textContent = 'Your Money. One Clear View.  |  Monthly report: ' + label + '  |  Printed ' + printed;
+    }
     document.title = 'RM FinCore - Report ' + label;
 
-    /** Puts the page title back once printing is over. */
+    let restored = false;
     function restore() {
+      if (restored) return;
+      restored = true;
       document.title = oldTitle;
       window.removeEventListener('afterprint', restore);
     }
+
     window.addEventListener('afterprint', restore);
-    window.print();
+    // Fallback restore for mobile browsers/PWAs where afterprint may not fire
+    setTimeout(restore, 4000);
+
+    if (typeof window.print === 'function') {
+      window.print();
+    } else if (typeof Ui !== 'undefined' && Ui.toast) {
+      restore();
+      Ui.toast('Print/PDF is not supported in this browser view.');
+    }
   });
 })();

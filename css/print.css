@@ -2,42 +2,150 @@
 .print-head { display: none; }
 
 @media print {
-  :root {
-    --bg: #ffffff;
-    --surface: #ffffff;
-    --text: #111111;
-    --muted: #555555;
-    --line: #cccccc;
-    --brand: #0d9488;
-    --brand-ink: #ffffff;
-    --danger: #b42318;
-    --ok: #15803d;
-    --warn: #b45309;
-    --shadow: none;
+  @page {
+    margin: 14mm;
+    size: auto;
   }
-  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  html, body { background: #ffffff !important; color: #111111; }
 
-  .nav, .topbar, .toast, .btn, #r-prev, #r-next { display: none !important; }
-  #shell { padding-left: 0 !important; }
-  .content { max-width: none; padding: 0; }
-  .card, .tile { box-shadow: none; break-inside: avoid; }
+  :root,
+  :root[data-theme="dark"],
+  :root[data-theme="light"] {
+    color-scheme: light !important;
+    --bg: #ffffff !important;
+    --surface: #ffffff !important;
+    --surface-raised: #f8fafc !important;
+    --text: #111827 !important;
+    --muted: #4b5563 !important;
+    --line: #d1d5db !important;
+    --line-strong: #9ca3af !important;
+    --brand: #0d9488 !important;
+    --brand-ink: #ffffff !important;
+    --danger: #b42318 !important;
+    --ok: #15803d !important;
+    --warn: #b45309 !important;
+    --shadow: none !important;
+    --shadow-sm: none !important;
+    --shadow-card: none !important;
+  }
+
+  :root[data-theme="dark"] .bw-dark,
+  .bw-dark {
+    color: #10203a !important;
+  }
+
+  .bw-teal {
+    color: #19a998 !important;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .nav,
+  .topbar,
+  .toast,
+  .btn,
+  #r-prev,
+  #r-next,
+  .ml-chevron,
+  #month-picker-overlay,
+  #notif-drawer-overlay,
+  .view[hidden] {
+    display: none !important;
+  }
+
+  #shell {
+    display: block !important;
+    padding-left: 0 !important;
+    min-height: auto !important;
+  }
+
+  .content {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .card, .tile {
+    background: #ffffff !important;
+    color: #111827 !important;
+    border: 1px solid #d1d5db !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .tiles.four {
+    grid-template-columns: repeat(4, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .cols2 {
+    grid-template-columns: 1fr 1fr !important;
+    gap: 14px !important;
+  }
+
+  .bar-track {
+    background: #f1f5f9 !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  .chart text {
+    fill: #4b5563 !important;
+  }
+
+  .chart line {
+    stroke: #e5e7eb !important;
+  }
 
   .print-head {
     display: flex !important;
     align-items: center;
-    gap: 16px;
+    gap: 14px;
     margin: 0 0 16px;
     padding-bottom: 12px;
-    border-bottom: 2px solid var(--brand);
+    border-bottom: 2px solid #19a998;
   }
+
   .print-logo {
     width: 48px;
     height: 48px;
     border-radius: 10px;
     object-fit: cover;
+    border: 1px solid #d1d5db;
   }
-  .print-head-text h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
-  .print-head-text p { margin: 3px 0 0; color: var(--muted); font-size: .88rem; }
-  .month-bar { justify-content: center; }
+
+  .print-head-text h1 {
+    margin: 0;
+    font-size: 1.5rem;
+    letter-spacing: -0.02em;
+  }
+
+  .print-head-text p {
+    margin: 3px 0 0;
+    color: #4b5563 !important;
+    font-size: 0.88rem;
+  }
+
+  .month-bar {
+    justify-content: center !important;
+    background: #f8fafc !important;
+    border: 1px solid #d1d5db !important;
+    box-shadow: none !important;
+    margin-bottom: 14px !important;
+  }
+
+  .month-label {
+    color: #111827 !important;
+  }
 }
