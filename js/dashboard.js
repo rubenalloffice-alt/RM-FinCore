@@ -64,7 +64,7 @@ const DashboardView = (function () {
     else if (h >= 12 && h < 17) greet = 'Good afternoon';
     else if (h >= 17 && h < 21) greet = 'Good evening';
     const el = $('dash-greeting');
-    if (el) el.textContent = greet + ', RA Finance!';
+    if (el) el.textContent = greet + ', RM FinCore!';
   }
 
   function renderHero(totals) {

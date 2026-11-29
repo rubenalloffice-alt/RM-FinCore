@@ -16,7 +16,7 @@ const PwaManager = (function () {
     deferredPrompt.prompt();
     const choice = await deferredPrompt.userChoice;
     if (choice && choice.outcome === 'accepted') {
-      if (window.Ui && Ui.toast) Ui.toast('Installing FinRA...');
+      if (window.Ui && Ui.toast) Ui.toast('Installing RM FinCore...');
     }
     deferredPrompt = null;
     updateInstallButtons();
@@ -43,7 +43,7 @@ const PwaManager = (function () {
     window.addEventListener('appinstalled', function () {
       deferredPrompt = null;
       updateInstallButtons();
-      if (window.Ui && Ui.toast) Ui.toast('FinRA is installed! 🎉');
+      if (window.Ui && Ui.toast) Ui.toast('RM FinCore is installed! 🎉');
     });
 
     // Wire any element with .btn-pwa-install

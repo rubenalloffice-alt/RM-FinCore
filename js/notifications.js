@@ -1,5 +1,5 @@
 /**
- * FinRA Notification Center & Smart Task Manager
+ * RM FinCore Notification Center & Smart Task Manager
  * Manages the topbar Bell notification drawer, unread badge counter,
  * offline outbox 1-click sync & preview, and month-end snapshot to-do reminders.
  */

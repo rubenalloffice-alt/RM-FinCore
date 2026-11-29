@@ -1,8 +1,8 @@
 {
-  "name": "FinRA - RA Finance",
-  "short_name": "RA Finance",
-  "id": "finra-pwa",
-  "description": "Personal finance, income, expense and savings tracker.",
+  "name": "RM FinCore",
+  "short_name": "RM FinCore",
+  "id": "rm-fincore-pwa",
+  "description": "Your Money. One Clear View. Personal finance, income, expense and savings tracker.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

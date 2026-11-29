@@ -6,7 +6,7 @@
  * It NEVER touches the server API (a different site, and POST).
  * Bump CACHE_NAME when the file list changes.
  */
-const CACHE_NAME = 'my-finance-v25';
+const CACHE_NAME = 'rm-fincore-v1';
 const NETWORK_TIMEOUT_MS = 4000;
 
 const SHELL = [

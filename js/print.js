@@ -14,8 +14,8 @@
     const label = $('r-label').textContent;
     const oldTitle = document.title;
     const printed = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-    $('r-print-sub').textContent = 'Monthly report: ' + label + '  |  Printed ' + printed;
-    document.title = 'FinRA - Report ' + label;
+    $('r-print-sub').textContent = 'Your Money. One Clear View.  |  Monthly report: ' + label + '  |  Printed ' + printed;
+    document.title = 'RM FinCore - Report ' + label;
 
     /** Puts the page title back once printing is over. */
     function restore() {

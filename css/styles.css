@@ -1365,10 +1365,11 @@ textarea {
   width: 76px;
   height: 76px;
   border-radius: 20px;
+  background: #ffffff;
   box-shadow: 0 8px 24px var(--brand-glow);
   object-fit: cover;
   margin-bottom: 12px;
-  border: 2px solid var(--surface);
+  border: 1px solid var(--line);
 }
 
 .auth-brand-title {
@@ -1381,11 +1382,29 @@ textarea {
 
 .auth-brand-sub {
   font-size: 0.85rem;
-  font-weight: 700;
-  color: var(--brand);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  margin: 2px 0 0;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+  margin: 3px 0 0;
+}
+
+/* RM FinCore Two-Tone Brand Wordmark (M and Core use exact Core Teal #19a998) */
+.bw-dark {
+  color: #10203a;
+}
+
+.bw-teal {
+  color: #19a998;
+}
+
+:root[data-theme="dark"] .bw-dark {
+  color: #f8fafc;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .bw-dark {
+    color: #f8fafc;
+  }
 }
 
 /* ---------- 12. App Shell & Layout ---------- */
@@ -1673,6 +1692,7 @@ textarea {
     width: 40px;
     height: 40px;
     border-radius: 12px;
+    background: #ffffff;
     object-fit: cover;
     box-shadow: 0 4px 12px var(--brand-glow);
     border: 1px solid var(--line);
@@ -1687,19 +1707,19 @@ textarea {
   }
 
   .nav-brand-title {
-    font-size: 1.2rem;
+    font-size: 1.18rem;
     font-weight: 800;
     letter-spacing: -0.02em;
     color: var(--text);
-    line-height: 1.1;
+    line-height: 1.15;
   }
 
   .nav-brand-sub {
-    font-size: 0.7rem;
-    font-weight: 700;
-    color: var(--brand);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
+    font-size: 0.67rem;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0;
+    line-height: 1.25;
   }
 
   .nav-toggle-btn {
