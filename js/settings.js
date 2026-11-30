@@ -271,11 +271,57 @@ const Settings = (function () {
     });
     $('btn-backup').addEventListener('click', runBackup);
     $('btn-signout-all').addEventListener('click', signOutAll);
+    $('btn-rem-test').addEventListener('click', sendReminderTest);
+  }
+
+  /** Shows what is set up for Telegram reminders. */
+  async function loadReminders() {
+    const list = $('set-rem-status');
+    list.textContent = '';
+    try {
+      const s = await Api.call('getReminderStatus');
+      const rows = [
+        [s.tokenSet, 'Bot token saved in Script Properties'],
+        [s.chatSet, 'Chat id saved in Script Properties'],
+        [s.appUrlSet, 'App address (APP_URL) saved, so reminder links work'],
+        [s.triggerInstalled, 'Hourly reminder job installed']
+      ];
+      rows.forEach(function (r) {
+        const li = document.createElement('li');
+        li.className = r[0] ? 'rem-ok' : 'rem-no';
+        li.textContent = (r[0] ? '\u2713 ' : '\u2717 ') + r[1];
+        list.appendChild(li);
+      });
+      const last = document.createElement('li');
+      last.className = 'muted small';
+      last.textContent = s.lastRun ? 'Last run: ' + s.lastRun : 'The job has not run yet.';
+      list.appendChild(last);
+    } catch (e) {
+      const li = document.createElement('li');
+      li.textContent = 'Could not read the reminder status.';
+      list.appendChild(li);
+    }
+  }
+
+  /** Sends one test message to Telegram. */
+  async function sendReminderTest() {
+    const unlock = lock($('btn-rem-test'));
+    note('msg-rem', 'Sending...');
+    try {
+      await Api.call('sendTestReminder');
+      note('msg-rem', 'Sent. Check Telegram.', true);
+    } catch (e) {
+      note('msg-rem', e.message);
+    } finally {
+      unlock();
+    }
   }
 
   /** Called when the Settings tab opens. */
   function show() {
     wire();
+    loadReminders();
+    if (typeof CategoryLimits !== 'undefined') CategoryLimits.showSettings();
     loadAbout();
     loadData();
     loadBackups();
@@ -285,10 +331,10 @@ const Settings = (function () {
   function clear() {
     seq++;
     data = null;
-    ['set-cat-list', 'set-ins-list', 'set-cur-list', 'set-backup-list'].forEach(function (id) {
+    ['set-cat-list', 'set-ins-list', 'set-cur-list', 'set-backup-list', 'set-rem-status'].forEach(function (id) {
       $(id).textContent = '';
     });
-    ['msg-cat', 'msg-ins', 'msg-cur', 'msg-backup', 'msg-security'].forEach(function (id) { note(id, ''); });
+    ['msg-cat', 'msg-ins', 'msg-cur', 'msg-backup', 'msg-security', 'msg-rem'].forEach(function (id) { note(id, ''); });
     ['set-cat-name', 'set-ins-name', 'set-cur-code', 'set-cur-name'].forEach(function (id) { $(id).value = ''; });
     $('about-text').textContent = 'Checking server...';
   }

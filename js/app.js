@@ -46,6 +46,8 @@
     if (typeof NotificationsManager !== 'undefined') NotificationsManager.refreshQueue();
     Sync.run();
     BudgetView.openPlanLink();
+    NotificationsManager.startPlanPolling();
+    CategoryLimits.refreshBell();
   }
 
   /** Opens the app without a PIN, only for noting entries while offline. */
@@ -74,6 +76,9 @@
     ReportsView.clear();
     Settings.clear();
     BudgetView.clear();
+    NotificationsManager.clearPlans();
+    CategoryLimits.clear();
+    BudgetReport.clear();
   }
 
   /** Sets the Online/Offline icon state (Green Online / Red No-Internet). */

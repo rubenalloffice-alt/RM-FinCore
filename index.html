@@ -321,6 +321,15 @@
           <div id="dash-budget-body"></div>
         </div>
 
+        <!-- Category limits card -->
+        <div id="dash-limits-card" class="card dash-limits-card" hidden>
+          <div class="dash-card-head">
+            <h3>Category limits</h3>
+            <button class="btn ghost small" type="button" data-goto="settings">Change &rarr;</button>
+          </div>
+          <div id="dash-limits-body"></div>
+        </div>
+
         <!-- Mid 2-Column Section (Cashflow Chart + Spending by Category) -->
         <div class="dash-grid-2">
           <div class="card dash-chart-card">
@@ -454,6 +463,7 @@
           <select id="bd-select" aria-label="Choose budget" hidden></select>
           <div class="bd-top-actions">
             <button id="bd-new" class="btn small primary" type="button">+ New budget</button>
+            <button id="bd-copy" class="btn small ghost" type="button" hidden>Copy to month</button>
             <button id="bd-edit" class="btn small ghost" type="button" hidden>Edit</button>
             <button id="bd-delete" class="btn small ghost danger-text" type="button" hidden>Delete</button>
           </div>
@@ -566,6 +576,14 @@
           <div class="card"><h3>Savings</h3><div id="r-savings"></div></div>
         </div>
 
+        <div id="r-budget-card" class="card r-budget-card">
+          <div class="dash-card-head">
+            <h3 id="r-budget-title">Budget vs actual</h3>
+            <select id="r-budget-select" class="bd-dash-select no-print" aria-label="Choose budget" hidden></select>
+          </div>
+          <div id="r-budget-body"></div>
+        </div>
+
         <div class="card">
           <h3>Month snapshot</h3>
           <p id="r-snap-text" class="muted"></p>
@@ -672,6 +690,21 @@
         </div>
 
         <div class="card">
+          <h3>Monthly category limits</h3>
+          <p class="muted small">Set the most you want to spend in a category each month. You get a warning at 80% and again at 100%. Leave empty or 0 for no limit.</p>
+          <div id="set-limits-list" class="lim-list"></div>
+          <p id="msg-limits" class="msg" role="status"></p>
+        </div>
+
+        <div class="card">
+          <h3>Reminders (Telegram)</h3>
+          <p class="muted small">Plan items with a reminder are sent to your Telegram: the evening before (18:00), that morning (09:00) and 1 hour before when a time is set. The message has the name, date and time only, never the amount.</p>
+          <ul id="set-rem-status" class="rem-status"></ul>
+          <div class="row"><button id="btn-rem-test" class="btn ghost" type="button">Send a test message</button></div>
+          <p id="msg-rem" class="msg" role="status"></p>
+        </div>
+
+        <div class="card">
           <h3>Automated Backups</h3>
           <p class="muted small">A copy of the whole database is made automatically every month. You can also make an instant backup now.</p>
           <div class="row"><button id="btn-backup" class="btn primary" type="button">Back up now</button></div>
@@ -744,6 +777,16 @@
           </div>
         </div>
 
+        <!-- 1b. Plan reminders -->
+        <div id="notif-section-plans" class="notif-section" hidden>
+          <div class="notif-section-head">
+            <span class="notif-section-tag tag-warning">Plan Reminders</span>
+            <span id="notif-plans-count" class="notif-section-count"></span>
+          </div>
+          <p class="notif-section-desc">Tap a plan to open the Add Entry form, already filled. Nothing is saved until you press Save.</p>
+          <div id="notif-plans-list" class="notif-plan-list"></div>
+        </div>
+
         <!-- 2. Snapshot To-Do Section -->
         <div id="notif-section-snapshot" class="notif-section" hidden>
           <div class="notif-section-head">
@@ -787,6 +830,8 @@
   <script src="js/entries.js"></script>
   <script src="js/reports.js"></script>
   <script src="js/budget.js"></script>
+  <script src="js/limits.js"></script>
+  <script src="js/budget-report.js"></script>
   <script src="js/dashboard.js"></script>
   <script src="js/settings.js"></script>
   <script src="js/excel.js"></script>

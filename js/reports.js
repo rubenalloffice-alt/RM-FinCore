@@ -291,6 +291,7 @@ const ReportsView = (function () {
     renderTop(report);
     renderSavings(report, balances);
     renderSnapshot(report);
+    if (typeof BudgetReport !== 'undefined' && report) BudgetReport.render(month);
     if (window.NotificationsManager && NotificationsManager.checkSnapshotStatus) {
       NotificationsManager.checkSnapshotStatus(month, report);
     }

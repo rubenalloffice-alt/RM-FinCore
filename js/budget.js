@@ -100,6 +100,7 @@ const BudgetView = (function () {
   /** Tells other screens that money data changed. */
   function dropCaches() {
     dashCache = null;
+    if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
     if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
   }
 
@@ -339,6 +340,39 @@ const BudgetView = (function () {
     });
   }
 
+  /** Dialog: copy the open budget's plan items into another month. */
+  function copyForm() {
+    if (!detail) return;
+    const src = detail.budget;
+    const baseMonth = src.month || todayLocal().slice(0, 7);
+    const nextMonth = addMonths(baseMonth + '-01', 1).slice(0, 7);
+    openForm({
+      title: 'Copy "' + src.name + '" to another month',
+      submit: 'Copy plan items',
+      note: 'Plan items are copied with their dates moved to the new month and start fresh (nothing paid). Repeating loan plans are not copied: they already have their own item in every month. If that month already has a budget, the items are added to it.',
+      values: { month: nextMonth, name: '', copyLimit: src.totalLimit > 0 },
+      fields: function () {
+        const f = [
+          { key: 'month', label: 'Copy into month', type: 'month' },
+          { key: 'name', label: 'New budget name (optional)', type: 'text', hint: 'Leave empty to use the month name, for example "' + monthName(nextMonth) + '".' }
+        ];
+        if (src.totalLimit > 0) f.push({ key: 'copyLimit', label: 'Also copy the total limit (' + taka(src.totalLimit) + ')', type: 'checkbox' });
+        return f;
+      },
+      run: async function (v) {
+        if (!v.month) { const e = new Error('Choose a month.'); e.details = { field: 'month' }; throw e; }
+        const body = { sourceBudgetId: src.budgetId, budgetId: newId('b'), month: v.month, copyLimit: v.copyLimit === true };
+        if (String(v.name).trim() !== '') body.name = v.name;
+        const res = await Api.call('copyBudget', body);
+        dropCaches();
+        currentId = res.budget.budgetId;
+        await reload();
+        Ui.toast(res.created + ' plan items copied' + (res.merged ? ' into the existing budget' : '') +
+          (res.skippedSeries ? ' (' + res.skippedSeries + ' loan item' + (res.skippedSeries === 1 ? '' : 's') + ' not copied)' : ''));
+      }
+    });
+  }
+
   /** Dialog: add or edit one plan item. */
   function itemForm(item) {
     const base = item
@@ -432,6 +466,7 @@ const BudgetView = (function () {
   function render() {
     const has = !!detail;
     $('bd-edit').hidden = !has;
+    $('bd-copy').hidden = !has;
     $('bd-delete').hidden = !has;
     $('bd-actions').hidden = !has;
     $('bd-summary').hidden = !has;
@@ -470,6 +505,18 @@ const BudgetView = (function () {
     cell('Actual', taka(s.actualOutflow));
     cell('Remaining', hasLimit ? taka(s.remaining) : '–', hasLimit && s.remaining < 0 ? 'neg' : (hasLimit ? 'pos' : ''));
     box.appendChild(grid);
+
+    if (hasLimit && s.safeToSpend !== null && s.safeToSpend !== undefined) {
+      const safe = make('div', 'bd-safe' + (s.safeToSpend < 0 ? ' bd-safe-neg' : ''));
+      safe.appendChild(make('span', 'bd-safe-k', 'Safe to spend'));
+      safe.appendChild(make('span', 'bd-safe-v', taka(s.safeToSpend)));
+      let note = s.safeToSpend < 0 ? 'Your plans are above the limit.' : 'Limit minus everything already planned or paid.';
+      if (s.safePerDay !== null && s.safePerDay !== undefined && s.daysLeft) {
+        note = '\u2248 ' + taka(s.safePerDay) + ' a day for the ' + s.daysLeft + (s.daysLeft === 1 ? ' day' : ' days') + ' left this month.';
+      }
+      safe.appendChild(make('span', 'muted small bd-safe-n', note));
+      box.appendChild(safe);
+    }
 
     const base = hasLimit ? s.totalLimit : s.plannedOutflow;
     if (base > 0) {
@@ -731,9 +778,14 @@ const BudgetView = (function () {
   }
 
   /** After login: opens the Add Entry form for a waiting reminder link. */
-  async function openPlanLink() {
+  function openPlanLink() {
     let id = '';
-    try { id = sessionStorage.getItem(PLAN_KEY) || ''; sessionStorage.removeItem(PLAN_KEY); } catch (e) { return; }
+    try { id = sessionStorage.getItem(PLAN_KEY) || ''; sessionStorage.removeItem(PLAN_KEY); } catch (e) { return Promise.resolve(); }
+    return openPlan(id);
+  }
+
+  /** Opens the Add Entry form filled from one plan item (reminder link or the bell). */
+  async function openPlan(id) {
     if (!id || !PLAN_ID_RE.test(id)) return;
     try {
       const res = await Api.call('getPlanItem', { planId: id });
@@ -787,6 +839,7 @@ const BudgetView = (function () {
     });
     $('bd-new').addEventListener('click', function () { budgetForm(null); });
     $('bd-new-empty').addEventListener('click', function () { budgetForm(null); });
+    $('bd-copy').addEventListener('click', copyForm);
     $('bd-edit').addEventListener('click', function () { if (detail) budgetForm(detail.budget); });
     $('bd-delete').addEventListener('click', removeBudget);
     $('bd-add-item').addEventListener('click', function () { itemForm(null); });
@@ -805,6 +858,10 @@ const BudgetView = (function () {
     init: init, show: show, clear: clear,
     loadDashCard: loadDashCard,
     openPlanLink: openPlanLink,
+    summaryInto: renderSummary,
+    dueText: dueText,
+    taka: taka,
+    openPlan: openPlan,
     invalidate: dropCaches
   };
   if (typeof window !== 'undefined') window.BudgetView = api;

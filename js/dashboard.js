@@ -333,6 +333,7 @@ const DashboardView = (function () {
     }
     renderRecent(listRes ? listRes.entries : []);
     if (window.BudgetView) BudgetView.loadDashCard(month);
+    if (typeof CategoryLimits !== 'undefined') CategoryLimits.loadDash(month);
     if (window.NotificationsManager && NotificationsManager.checkSnapshotStatus && report) {
       NotificationsManager.checkSnapshotStatus(month, report);
     }

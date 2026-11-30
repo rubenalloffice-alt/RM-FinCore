@@ -10,6 +10,12 @@ const NotificationsManager = (function () {
   let offlineItems = [];
   let snapshotTask = null; // { month, label, status: 'pending'|'out-of-sync', title, desc }
   let alerts = [];
+  let extAlerts = {};       // alerts handed in by other screens, by source name
+  let planReminders = [];   // from the server: plan items that need attention
+  let plansLoadedAt = 0;
+  const PLANS_TTL_MS = 60000;
+  const PLANS_POLL_MS = 300000;
+  let plansTimer = null;
 
   function currentMonthStr() {
     const d = new Date();
@@ -55,6 +61,7 @@ const NotificationsManager = (function () {
     if (offlineItems.length > 0) count += offlineItems.length;
     if (snapshotTask) count += 1;
     count += alerts.length;
+    count += planReminders.length;
     return count;
   }
 
@@ -69,6 +76,80 @@ const NotificationsManager = (function () {
     } else {
       badge.hidden = true;
     }
+  }
+
+  /**
+   * Loads the plan reminders (items due soon or overdue) from the server.
+   * Skipped when logged out or offline; at most once a minute unless forced.
+   */
+  async function refreshPlans(force) {
+    if (typeof Api === 'undefined' || !Api.getToken() || !navigator.onLine) return;
+    if (!force && Date.now() - plansLoadedAt < PLANS_TTL_MS) return;
+    plansLoadedAt = Date.now();
+    try {
+      const res = await Api.call('getReminders');
+      planReminders = res.reminders || [];
+    } catch (e) {
+      return;   // keep what we had; the next try will refresh it
+    }
+    render();
+    updateBadge();
+  }
+
+  /** Forgets plan reminders (log out) and stops the polling. */
+  function clearPlans() {
+    planReminders = [];
+    extAlerts = {};
+    plansLoadedAt = 0;
+    if (plansTimer) { clearInterval(plansTimer); plansTimer = null; }
+    render();
+    updateBadge();
+  }
+
+  /** Starts checking for plan reminders now and every 5 minutes while the app is open. */
+  function startPlanPolling() {
+    refreshPlans(true);
+    if (!plansTimer) plansTimer = setInterval(function () { refreshPlans(true); }, PLANS_POLL_MS);
+  }
+
+  /** Draws the plan reminder rows. */
+  function renderPlans() {
+    const sec = $('notif-section-plans');
+    const list = $('notif-plans-list');
+    if (!sec || !list) return false;
+    list.textContent = '';
+    if (!planReminders.length) { sec.hidden = true; return false; }
+    sec.hidden = false;
+    $('notif-plans-count').textContent = planReminders.length + (planReminders.length === 1 ? ' item' : ' items');
+    planReminders.forEach(function (r) {
+      const row = document.createElement('div');
+      row.className = 'notif-plan-row notif-plan-' + r.stage;
+      row.tabIndex = 0;
+      const info = document.createElement('div');
+      info.className = 'notif-outbox-row-info';
+      const t = document.createElement('div');
+      t.className = 'notif-outbox-row-title';
+      t.textContent = r.title;
+      const s = document.createElement('div');
+      s.className = 'notif-outbox-row-sub';
+      s.textContent = r.dueDate + (r.dueTime ? ' \u00B7 ' + r.dueTime : '') + ' \u00B7 ' + r.type;
+      info.appendChild(t);
+      info.appendChild(s);
+      const chip = document.createElement('span');
+      chip.className = 'bd-chip notif-plan-chip ' + (r.stage === 'overdue' ? 'bd-st-overdue' : (r.stage === 'tomorrow' ? 'bd-st-planned' : 'bd-st-partial'));
+      chip.textContent = r.label;
+      row.appendChild(info);
+      row.appendChild(chip);
+      const open = function (e) {
+        e.stopPropagation();
+        close();
+        if (window.BudgetView) BudgetView.openPlan(r.planId);
+      };
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } });
+      list.appendChild(row);
+    });
+    return true;
   }
 
   /** Refreshes offline queue items directly from Queue. */
@@ -112,6 +193,16 @@ const NotificationsManager = (function () {
         onAction: function () { navigateTo('reports'); }
       });
     }
+
+    Object.keys(extAlerts).forEach(function (k) { alerts = alerts.concat(extAlerts[k]); });
+  }
+
+  /** Other screens (category limits) hand in their alerts here; key names the source. */
+  function setExternalAlerts(key, list) {
+    extAlerts[key] = list || [];
+    checkSmartAlerts();
+    render();
+    updateBadge();
   }
 
   /**
@@ -278,6 +369,9 @@ const NotificationsManager = (function () {
       }
     }
 
+    // 1b. Plan reminders
+    if (renderPlans()) hasAny = true;
+
     // 2. Snapshot
     if (snapSec) {
       if (snapshotTask) {
@@ -339,6 +433,7 @@ const NotificationsManager = (function () {
   function open() {
     wire();
     refreshQueue();
+    refreshPlans(true);
     const overlay = $('notif-drawer-overlay');
     if (overlay) overlay.hidden = false;
   }
@@ -483,6 +578,10 @@ const NotificationsManager = (function () {
     close: close,
     toggle: toggle,
     refreshQueue: refreshQueue,
+    refreshPlans: refreshPlans,
+    setExternalAlerts: setExternalAlerts,
+    clearPlans: clearPlans,
+    startPlanPolling: startPlanPolling,
     checkSnapshotStatus: checkSnapshotStatus
   };
 

@@ -509,6 +509,7 @@ const EntryForm = (function () {
         if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
         if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
         if (window.BudgetView) BudgetView.invalidate();
+        if (typeof CategoryLimits !== 'undefined') CategoryLimits.checkAfterSave(payload);
         flashSaveSuccess('✓ Updated!');
         Ui.toast('Updated: \u09F3 ' + Ui.money(upd.entry.amountBdt));
         leaveEdit();
@@ -529,6 +530,7 @@ const EntryForm = (function () {
       if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
       if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
       if (window.BudgetView) BudgetView.invalidate();
+      if (typeof CategoryLimits !== 'undefined' && !res.duplicate) CategoryLimits.checkAfterSave(payload);
       flashSaveSuccess('✓ Saved!');
       const linked = !!payload.planId;
       Ui.toast(res.duplicate ? 'Already saved' : 'Saved: \u09F3 ' + Ui.money(res.entry.amountBdt) + (linked ? ' (linked to plan)' : ''));
