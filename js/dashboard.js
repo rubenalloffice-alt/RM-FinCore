@@ -332,6 +332,7 @@ const DashboardView = (function () {
       renderSavings(balances, null);
     }
     renderRecent(listRes ? listRes.entries : []);
+    if (window.BudgetView) BudgetView.loadDashCard(month);
     if (window.NotificationsManager && NotificationsManager.checkSnapshotStatus && report) {
       NotificationsManager.checkSnapshotStatus(month, report);
     }
@@ -437,7 +438,8 @@ const DashboardView = (function () {
     show: show,
     clear: clear,
     load: load,
-    invalidateCache: invalidateCache
+    invalidateCache: invalidateCache,
+    getMonth: function () { return month; }
   };
   if (typeof window !== 'undefined') window.DashboardView = api;
   return api;

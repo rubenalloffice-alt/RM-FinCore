@@ -1,0 +1,82 @@
+/* Budget screen, dashboard Budget card, plan banner. Uses the theme variables of styles.css. */
+
+.bd-top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 16px; }
+.bd-top select { flex: 1 1 220px; min-width: 0; }
+.bd-top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.bd-empty { text-align: center; }
+.bd-empty .btn { margin-top: 8px; }
+.bd-addbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.bd-none { text-align: center; padding: 24px 0; }
+
+.bd-sum-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.bd-sum-head h3 { margin: 0; }
+.bd-sum-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.bd-sum-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bd-sum-k { font-size: 0.78rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+.bd-sum-v { font-size: 1.08rem; font-weight: 800; overflow-wrap: anywhere; }
+.bd-sum-v.pos { color: var(--ok); }
+.bd-sum-v.neg, .neg { color: var(--danger); }
+.bd-bar-note { margin: 6px 0 0; }
+.bd-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+.bd-chip { font-size: 0.74rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+  background: var(--surface-raised); color: var(--muted); }
+.bd-st-done { background: var(--ok-bg); color: var(--ok); }
+.bd-st-partial { background: var(--warn-bg); color: var(--warn); }
+.bd-st-overdue { background: var(--danger-bg); color: var(--danger); }
+.bd-st-planned, .bd-st-info { background: var(--info-bg); color: var(--info); }
+.bd-st-skipped { background: var(--surface-raised); color: var(--muted); }
+
+.bar-fill.bd-over { background: var(--danger); }
+.bar-fill.bd-warn { background: var(--warn); }
+.bar-fill.bd-done { background: var(--ok); }
+
+.bd-item { margin-bottom: 12px; padding: 16px; }
+.bd-item-overdue { border-left: 4px solid var(--danger); }
+.bd-item-done { opacity: 0.85; }
+.bd-item-skipped { opacity: 0.6; }
+.bd-item-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.bd-item-main { min-width: 0; }
+.bd-item-title { font-weight: 700; font-size: 1.04rem; overflow-wrap: anywhere; }
+.bd-item-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; font-size: 0.84rem; color: var(--muted); }
+.bd-type { font-weight: 700; font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; background: var(--brand-light); color: var(--brand); }
+.bd-item-money { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 12px 0 6px; font-size: 0.9rem; font-weight: 600; }
+.bd-item-money .pos { color: var(--ok); }
+.bd-notes { margin: 8px 0 0; overflow-wrap: anywhere; }
+.bd-item-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+/* dashboard card */
+.dash-budget-card { margin-bottom: 20px; }
+.dash-budget-card .dash-card-head { flex-wrap: wrap; }
+.bd-dash-select { flex: 1 1 160px; min-width: 0; max-width: 320px; }
+.bd-dash-sum .bd-sum-grid { margin-bottom: 10px; }
+.bd-dash-group { margin: 16px 0 6px; font-weight: 700; font-size: 0.82rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.bd-dash-row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.bd-dash-row:last-child { border-bottom: 0; }
+.bd-dash-l { min-width: 0; }
+.bd-dash-t { font-weight: 600; overflow-wrap: anywhere; }
+.bd-dash-s { font-size: 0.8rem; }
+.bd-dash-amt { font-weight: 700; white-space: nowrap; }
+
+/* dialog form */
+.bd-dialog { border: 1px solid var(--line); border-radius: var(--radius); padding: 0; background: var(--surface); color: var(--text);
+  width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-shadow: var(--shadow-lg); }
+.bd-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+.bd-dialog form { padding: 22px; overflow-y: auto; max-height: calc(100dvh - 26px); }
+.bd-form-title { margin: 0 0 8px; }
+.bd-form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
+.bd-check { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bd-check label { margin: 0; }
+
+/* banner in Add Entry */
+.plan-link-box { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: var(--info-bg); color: var(--info); border-radius: var(--radius-sm); padding: 10px 14px; margin-bottom: 14px; font-weight: 600; font-size: 0.9rem; }
+
+@media (max-width: 640px) {
+  .bd-sum-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* keep buttons compact (the global .btn.primary is full width) */
+.bd-item-actions .btn, .bd-addbar .btn, .bd-top-actions .btn, .bd-empty .btn, .bd-form-actions .btn,
+.dash-budget-card .btn { width: auto; flex: 0 0 auto; }
+.bd-addbar .btn.primary { min-width: 140px; }

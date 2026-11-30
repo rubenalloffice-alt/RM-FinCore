@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="css/settings.css">
   <link rel="stylesheet" href="css/offline.css">
   <link rel="stylesheet" href="css/print.css">
+  <link rel="stylesheet" href="css/budget.css">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
@@ -182,6 +183,9 @@
       <button class="nav-item" data-view="entries" title="Entries">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span>Entries</span>
       </button>
+      <button class="nav-item" data-view="budget" title="Budget">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/></svg><span>Budget</span>
+      </button>
       <button class="nav-item" data-view="reports" title="Reports">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Reports</span>
       </button>
@@ -307,6 +311,16 @@
           </div>
         </div>
 
+        <!-- Budget card -->
+        <div class="card dash-budget-card">
+          <div class="dash-card-head">
+            <h3>Budget</h3>
+            <select id="dash-bd-select" class="bd-dash-select" aria-label="Choose budget" hidden></select>
+            <button class="btn ghost small" type="button" data-goto="budget">Open &rarr;</button>
+          </div>
+          <div id="dash-budget-body"></div>
+        </div>
+
         <!-- Mid 2-Column Section (Cashflow Chart + Spending by Category) -->
         <div class="dash-grid-2">
           <div class="card dash-chart-card">
@@ -369,6 +383,11 @@
             <button id="btn-cancel-edit" class="btn ghost small" type="button" hidden>Cancel edit</button>
           </div>
 
+          <div id="plan-link-box" class="plan-link-box" hidden>
+            <span id="plan-link-text"></span>
+            <button id="plan-link-remove" class="btn ghost small" type="button">Remove link</button>
+          </div>
+
           <div id="seg-type" class="seg" role="group" aria-label="Entry type">
             <button type="button" class="seg-btn" data-type="Income">Income</button>
             <button type="button" class="seg-btn active" data-type="Expense">Expense</button>
@@ -428,6 +447,31 @@
           </div>
         </form>
       </section>
+
+      <!-- BUDGET -->
+      <section id="view-budget" class="view" hidden>
+        <div class="card bd-top">
+          <select id="bd-select" aria-label="Choose budget" hidden></select>
+          <div class="bd-top-actions">
+            <button id="bd-new" class="btn small primary" type="button">+ New budget</button>
+            <button id="bd-edit" class="btn small ghost" type="button" hidden>Edit</button>
+            <button id="bd-delete" class="btn small ghost danger-text" type="button" hidden>Delete</button>
+          </div>
+        </div>
+        <div id="bd-empty" class="card bd-empty" hidden>
+          <h3>No budget yet</h3>
+          <p class="muted">Make a budget for a month, a trip or Eid. Add planned expenses, savings, loan instalments or medical costs. Plans never change your real entries.</p>
+          <button id="bd-new-empty" class="btn primary" type="button">Create your first budget</button>
+        </div>
+        <div id="bd-summary" class="card bd-summary" hidden></div>
+        <div id="bd-actions" class="bd-addbar" hidden>
+          <button id="bd-add-item" class="btn primary" type="button">+ Plan item</button>
+          <button id="bd-add-series" class="btn" type="button">+ Repeating plan (loan)</button>
+        </div>
+        <div id="bd-items"></div>
+      </section>
+
+      <dialog id="bd-dialog" class="bd-dialog"><form id="bd-form" novalidate autocomplete="off"></form></dialog>
 
       <!-- ENTRIES LIST -->
       <section id="view-entries" class="view" hidden>
@@ -742,6 +786,7 @@
   <script src="js/notifications.js"></script>
   <script src="js/entries.js"></script>
   <script src="js/reports.js"></script>
+  <script src="js/budget.js"></script>
   <script src="js/dashboard.js"></script>
   <script src="js/settings.js"></script>
   <script src="js/excel.js"></script>

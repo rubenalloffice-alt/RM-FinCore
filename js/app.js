@@ -5,7 +5,7 @@
 (function () {
 
   const $ = function (id) { return document.getElementById(id); };
-  const TITLES = { dashboard: 'Dashboard', add: 'Add', entries: 'Entries', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { dashboard: 'Dashboard', add: 'Add', entries: 'Entries', budget: 'Budget', reports: 'Reports', settings: 'Settings' };
   let guest = false;   // true while the app is open without a PIN login (offline entry only)
 
   /** Shows exactly one of the three top-level screens. */
@@ -33,6 +33,7 @@
     if (view === 'dashboard') DashboardView.show();
     if (view === 'settings') Settings.show();
     if (view === 'entries') Entries.show();
+    if (view === 'budget') BudgetView.show();
     if (view === 'reports') ReportsView.show();
   }
 
@@ -44,6 +45,7 @@
     PendingView.refresh();
     if (typeof NotificationsManager !== 'undefined') NotificationsManager.refreshQueue();
     Sync.run();
+    BudgetView.openPlanLink();
   }
 
   /** Opens the app without a PIN, only for noting entries while offline. */
@@ -71,6 +73,7 @@
     Entries.clear();
     ReportsView.clear();
     Settings.clear();
+    BudgetView.clear();
   }
 
   /** Sets the Online/Offline icon state (Green Online / Red No-Internet). */
@@ -388,6 +391,7 @@
 
   /** Wires all buttons and events once. */
   function init() {
+    BudgetView.init();
     DashboardView.init();
     EntryForm.init();
     PendingView.init();

@@ -22,6 +22,8 @@ const EntryForm = (function () {
   let type = 'Expense';   // currently selected entry type
   let mode = 'add';       // 'add' or 'edit'
   let entryId = '';       // id for the entry being typed or edited
+  let planId = '';        // plan item this entry is linked to ('' = none)
+  let planTitle = '';     // its name, for the banner
   let saving = false;     // blocks double taps
   let inited = false;     // init() runs only once
   let loadPromise = null; // shares one in-flight load between callers
@@ -177,6 +179,48 @@ const EntryForm = (function () {
     refreshChoices();
   }
 
+  /** Shows or hides the "linked to plan" banner. */
+  function showPlanBanner() {
+    const box = $('plan-link-box');
+    if (!box) return;
+    box.hidden = !planId;
+    if (planId) $('plan-link-text').textContent = 'Linked to plan: ' + (planTitle || 'plan item');
+  }
+
+  /** Forgets the plan link. */
+  function clearPlan() {
+    planId = '';
+    planTitle = '';
+    showPlanBanner();
+  }
+
+  /**
+   * Opens the form filled from a plan item (reminder or the Record button).
+   * Nothing is saved until the owner taps Save; the new entry is then linked to the plan item.
+   * @param {{planId:string,type:string,category:string,institution:string,amount:number,details:string,title?:string}} p
+   */
+  async function prefillFromPlan(p) {
+    if (!lists) await load();
+    if (!lists) { Ui.toast('Could not load your lists. Try again.', null, 'error'); return; }
+    mode = 'add';
+    entryId = newId();
+    setType(p.type);
+    $('f-date').value = todayLocal();
+    $('f-currency').value = 'BDT';
+    onCurrencyChange();
+    $('f-amount').value = String(p.amount);
+    if (p.category) $('f-category').value = p.category;
+    $('f-institution').value = p.institution || '';
+    $('f-details').value = p.details || '';
+    planId = p.planId;
+    planTitle = p.title || p.details || '';
+    updatePreview();
+    applyMode();
+    showPlanBanner();
+    gotoView('add');
+    $('entry-msg').textContent = 'Check the amount, then save. This entry will be linked to the plan.';
+  }
+
   /** Remembers the lists on the phone so they are available offline. */
   function saveListsCache(value) {
     try { localStorage.setItem(LISTS_KEY, JSON.stringify(value)); } catch (e) { /* storage blocked */ }
@@ -266,6 +310,8 @@ const EntryForm = (function () {
     };
     if (code !== 'BDT') data.rate = parseNumber($('f-rate').value);
     if (!isSavings) data.category = $('f-category').value;
+    if (mode === 'edit') data.planId = planId;        // '' removes an old link
+    else if (planId) data.planId = planId;
     return data;
   }
 
@@ -286,6 +332,7 @@ const EntryForm = (function () {
     $('f-currency').value = 'BDT';
     onCurrencyChange();
     clearErrors();
+    clearPlan();
     entryId = newId();
   }
 
@@ -305,6 +352,9 @@ const EntryForm = (function () {
     if (!lists) return;
     mode = 'edit';
     entryId = entry.entryId;
+    planId = entry.planId || '';
+    planTitle = planId ? 'a plan item' : '';
+    showPlanBanner();
     setType(entry.type);
     $('f-date').value = entry.date;
     $('f-currency').value = entry.currency;
@@ -324,6 +374,9 @@ const EntryForm = (function () {
     if (!lists) return;
     mode = 'add';
     entryId = newId();
+    planId = p.planId || '';
+    planTitle = planId ? 'a plan item' : '';
+    showPlanBanner();
     setType(p.type);
     $('f-date').value = p.date;
     $('f-currency').value = p.currency;
@@ -348,6 +401,9 @@ const EntryForm = (function () {
     mode = 'edit-offline';
     entryId = item.entryId;
     const p = item.payload;
+    planId = p.planId || '';
+    planTitle = planId ? 'a plan item' : '';
+    showPlanBanner();
     setType(p.type);
     $('f-date').value = p.date;
     $('f-currency').value = p.currency;
@@ -452,6 +508,7 @@ const EntryForm = (function () {
         if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
         if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
         if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
+        if (window.BudgetView) BudgetView.invalidate();
         flashSaveSuccess('✓ Updated!');
         Ui.toast('Updated: \u09F3 ' + Ui.money(upd.entry.amountBdt));
         leaveEdit();
@@ -471,10 +528,12 @@ const EntryForm = (function () {
       if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
       if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
       if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
+      if (window.BudgetView) BudgetView.invalidate();
       flashSaveSuccess('✓ Saved!');
-      Ui.toast(res.duplicate ? 'Already saved' : 'Saved: \u09F3 ' + Ui.money(res.entry.amountBdt));
+      const linked = !!payload.planId;
+      Ui.toast(res.duplicate ? 'Already saved' : 'Saved: \u09F3 ' + Ui.money(res.entry.amountBdt) + (linked ? ' (linked to plan)' : ''));
       resetFields();
-      $('f-amount').focus();
+      if (linked) gotoView('budget'); else $('f-amount').focus();
     } catch (e) {
       const field = e.details && e.details.field;
       if (mode !== 'edit' && (e.code === 'NETWORK' || e.code === 'UNAUTHORIZED')) {
@@ -500,6 +559,7 @@ const EntryForm = (function () {
   function clear() {
     lists = null;
     mode = 'add';
+    clearPlan();
     $('form-entry').reset();
     $('f-date').value = todayLocal();
     clearErrors();
@@ -523,6 +583,8 @@ const EntryForm = (function () {
     $('btn-cancel-edit').addEventListener('click', cancelEdit);
     const btnDiscard = $('btn-discard-offline');
     if (btnDiscard) btnDiscard.addEventListener('click', discardOffline);
+    const rm = $('plan-link-remove');
+    if (rm) rm.addEventListener('click', clearPlan);
     applyMode();
     watchShell();
   }
@@ -545,6 +607,7 @@ const EntryForm = (function () {
     clear: clear,
     getLists: getLists,
     startEdit: startEdit,
+    prefillFromPlan: prefillFromPlan,
     loadDraft: loadDraft,
     startEditOffline: startEditOffline
   };
