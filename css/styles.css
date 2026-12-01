@@ -1,5 +1,5 @@
 /* ==========================================================================
-   FinRA - RA Finance
+   RM FinCore - Your Money. One Clear View.
    Modern Dashboard Design System (Inspired by Velmo & Finora UI)
    Supports 3-Way Theme: System | Light | Dark
    ========================================================================== */
@@ -1967,12 +1967,60 @@ textarea {
   gap: 12px;
 }
 
+.dash-hero-k-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .dash-hero-k {
   font-size: 0.82rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   opacity: 0.9;
+}
+
+.dash-privacy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  min-height: 26px;
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-variant-numeric: tabular-nums;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.15s ease;
+}
+
+.dash-privacy-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.dash-privacy-btn:active {
+  transform: scale(0.97);
+}
+
+.dash-privacy-btn.is-visible {
+  background: rgba(255, 255, 255, 0.28);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.dash-hero-v.is-masked,
+.dash-metric-v.is-masked {
+  letter-spacing: 0.08em;
+  user-select: none;
 }
 
 .dash-hero-v {

@@ -9,7 +9,7 @@
   <script>
     (function(){
       try {
-        var t = localStorage.getItem('ft_theme') || 'dark';
+        var t = localStorage.getItem('ft_theme') || 'system';
         if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
       } catch(e){}
     })();
@@ -265,8 +265,15 @@
         <div class="dash-hero-card">
           <div class="dash-hero-top">
             <div>
-              <span class="dash-hero-k">Net Saved this Month</span>
-              <div id="dash-hero-balance" class="dash-hero-v">৳ 0.00</div>
+              <div class="dash-hero-k-row">
+                <span class="dash-hero-k">Net Saved this Month</span>
+                <button id="btn-dash-privacy" class="dash-privacy-btn" type="button" aria-pressed="false" aria-label="Show amounts for 40 seconds" title="Show the hidden figures for 40 seconds">
+                  <svg class="eye-open" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <svg class="eye-closed" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                  <span id="dash-privacy-text">Show</span>
+                </button>
+              </div>
+              <div id="dash-hero-balance" class="dash-hero-v is-masked">৳ ••••••</div>
             </div>
             <span id="dash-hero-badge" class="dash-hero-badge">0% Saved</span>
           </div>
@@ -291,7 +298,7 @@
         <div class="dash-metrics-grid">
           <div class="card dash-metric-card">
             <span class="dash-metric-k">Monthly Income</span>
-            <div id="dash-income" class="dash-metric-v pos">৳ 0.00</div>
+            <div id="dash-income" class="dash-metric-v pos is-masked">৳ ••••••</div>
             <span class="dash-metric-sub">Earned this month</span>
           </div>
           <div class="card dash-metric-card">
@@ -301,7 +308,7 @@
           </div>
           <div class="card dash-metric-card">
             <span class="dash-metric-k">Savings Rate</span>
-            <div id="dash-savings-rate" class="dash-metric-v">0%</div>
+            <div id="dash-savings-rate" class="dash-metric-v is-masked">••%</div>
             <span class="dash-metric-sub">Of income saved</span>
           </div>
           <div class="card dash-metric-card">

@@ -8,9 +8,9 @@ const ThemeManager = (function () {
 
   function getSaved() {
     try {
-      return localStorage.getItem(THEME_KEY) || 'dark';
+      return localStorage.getItem(THEME_KEY) || 'system';
     } catch (e) {
-      return 'dark';
+      return 'system';
     }
   }
 

@@ -6,10 +6,16 @@ const DashboardView = (function () {
   const $ = function (id) { return document.getElementById(id); };
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SAVINGS = ['Deposit', 'Withdrawal'];
+  const PRIVACY_TIMEOUT_SEC = 40;
+  const MASKED_RATE = '\u2022\u2022%';
+  const MASKED_AMOUNT = '\u09F3 \u2022\u2022\u2022\u2022\u2022\u2022';
 
   let month = currentMonth();
   let seq = 0;
   let wired = false;
+  let revealedUntil = 0;
+  let privacyTimer = null;
+  let lastTotals = null;
 
   function currentMonth() {
     const d = new Date();
@@ -67,17 +73,75 @@ const DashboardView = (function () {
     if (el) el.textContent = greet + ', RM FinCore!';
   }
 
+  function isRevealed() {
+    return revealedUntil > Date.now();
+  }
+
+  function updatePrivacyButton() {
+    const btn = $('btn-dash-privacy');
+    const txt = $('dash-privacy-text');
+    if (!btn) return;
+    const openIcon = btn.querySelector('.eye-open');
+    const closedIcon = btn.querySelector('.eye-closed');
+    const visible = isRevealed();
+    const left = visible ? Math.max(1, Math.ceil((revealedUntil - Date.now()) / 1000)) : 0;
+
+    btn.classList.toggle('is-visible', visible);
+    btn.setAttribute('aria-pressed', visible ? 'true' : 'false');
+    btn.setAttribute('aria-label', visible ? ('Hide amounts (auto-hides in ' + left + ' seconds)') : 'Show amounts for 40 seconds');
+    if (openIcon) openIcon.hidden = visible;
+    if (closedIcon) closedIcon.hidden = !visible;
+    if (txt) txt.textContent = visible ? ('Hide \u00B7 ' + left + 's') : 'Show';
+  }
+
+  function hideAmounts() {
+    revealedUntil = 0;
+    if (privacyTimer) {
+      clearInterval(privacyTimer);
+      privacyTimer = null;
+    }
+    updatePrivacyButton();
+    renderHero(lastTotals);
+    renderMetrics(lastTotals);
+  }
+
+  function revealAmounts() {
+    revealedUntil = Date.now() + PRIVACY_TIMEOUT_SEC * 1000;
+    if (privacyTimer) clearInterval(privacyTimer);
+    privacyTimer = setInterval(function () {
+      if (!isRevealed()) hideAmounts();
+      else updatePrivacyButton();
+    }, 1000);
+    updatePrivacyButton();
+    renderHero(lastTotals);
+    renderMetrics(lastTotals);
+  }
+
+  function togglePrivacy() {
+    if (isRevealed()) hideAmounts();
+    else revealAmounts();
+  }
+
   function renderHero(totals) {
     const balEl = $('dash-hero-balance');
     const badgeEl = $('dash-hero-badge');
+    const visible = isRevealed();
+    balEl.classList.toggle('is-masked', !visible);
+
     if (!totals) {
-      balEl.textContent = '\u09F3 0.00';
-      badgeEl.textContent = '0% saved';
+      balEl.textContent = visible ? '\u09F3 0.00' : MASKED_AMOUNT;
+      badgeEl.textContent = visible ? '0% saved' : MASKED_RATE + ' saved';
       badgeEl.className = 'dash-hero-badge';
       return;
     }
 
-    balEl.textContent = taka(totals.netSaved);
+    balEl.textContent = visible ? taka(totals.netSaved) : MASKED_AMOUNT;
+    if (!visible) {
+      // the percentage, the arrow, the colour and the words Balanced/Deficit would all give the amount away
+      badgeEl.textContent = MASKED_RATE + ' saved';
+      badgeEl.className = 'dash-hero-badge';
+      return;
+    }
     if (totals.income > 0) {
       const rate = Math.round((totals.netSaved / totals.income) * 100);
       badgeEl.textContent = (rate >= 0 ? '\u25B2 ' : '\u25BC ') + Math.abs(rate) + '% saved';
@@ -93,16 +157,22 @@ const DashboardView = (function () {
     const expEl = $('dash-expense');
     const rateEl = $('dash-savings-rate');
     const countEl = $('dash-entries-count');
+    const visible = isRevealed();
 
     if (!totals) {
+      incEl.classList.remove('is-masked');
       incEl.textContent = expEl.textContent = rateEl.textContent = countEl.textContent = '-';
       return;
     }
 
-    incEl.textContent = '+ \u09F3 ' + Ui.money(totals.income);
+    incEl.classList.toggle('is-masked', !visible);
+    incEl.textContent = visible ? ('+ \u09F3 ' + Ui.money(totals.income)) : MASKED_AMOUNT;
     expEl.textContent = '\u2212 \u09F3 ' + Ui.money(totals.expense);
     
-    if (totals.income > 0) {
+    if (!visible) {
+      rateEl.textContent = MASKED_RATE;
+      rateEl.className = 'dash-metric-v is-masked';
+    } else if (totals.income > 0) {
       const rate = Math.round((totals.netSaved / totals.income) * 100);
       rateEl.textContent = rate + '%';
       rateEl.className = 'dash-metric-v ' + (rate >= 0 ? 'pos' : 'neg');
@@ -318,11 +388,12 @@ const DashboardView = (function () {
   }
 
   function applyData(report, listRes, balances) {
-    if (report && report.totals) {
-      renderHero(report.totals);
-      renderMetrics(report.totals);
+    lastTotals = report && report.totals ? report.totals : null;
+    if (lastTotals) {
+      renderHero(lastTotals);
+      renderMetrics(lastTotals);
       renderDailyChart(report.daily);
-      renderCategories(report.expenseByCategory || [], report.totals.expense);
+      renderCategories(report.expenseByCategory || [], lastTotals.expense);
       renderSavings(balances, report.savingsMovement);
     } else {
       renderHero(null);
@@ -375,6 +446,7 @@ const DashboardView = (function () {
     } catch (e) {
       if (my === seq) {
         setLoadingState(false);
+        lastTotals = null;
         renderHero(null);
         renderMetrics(null);
       }
@@ -383,8 +455,8 @@ const DashboardView = (function () {
 
   function clear() {
     invalidateCache();   // never keep the previous session's numbers after a log out
-    renderHero(null);
-    renderMetrics(null);
+    lastTotals = null;
+    hideAmounts();
     $('dash-daily-chart').textContent = '';
     $('dash-category-list').textContent = '';
     $('dash-recent-list').textContent = '';
@@ -400,10 +472,19 @@ const DashboardView = (function () {
     if (wired) return;
     wired = true;
     updateGreeting();
+    updatePrivacyButton();
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) updateGreeting();
+      if (document.hidden) {
+        if (isRevealed()) hideAmounts();
+      } else {
+        updateGreeting();
+        if (revealedUntil && !isRevealed()) hideAmounts();
+      }
     });
     setInterval(updateGreeting, 60000);
+
+    const privacyBtn = $('btn-dash-privacy');
+    if (privacyBtn) privacyBtn.addEventListener('click', togglePrivacy);
 
     const prev = $('dash-prev');
     const next = $('dash-next');
