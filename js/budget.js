@@ -1,7 +1,7 @@
 /**
  * Budget screen, dashboard Budget card and "reminder link" handling.
  *
- * A budget is a named plan (for example "December 2026" or "Eid") with an optional
+ * A budget is a named plan (for example "December 2026" or "festival") with an optional
  * total limit. Plan items inside it are only PLANS: they never change real entries.
  * A real entry is made when the owner taps "Record" (or a reminder link) and saves the
  * prefilled Add Entry form; that entry is then linked to the plan item (planId).
@@ -313,7 +313,7 @@ const BudgetView = (function () {
         : { name: '', month: todayLocal().slice(0, 7), totalLimit: '' },
       fields: function () {
         return [
-          { key: 'name', label: 'Budget name (for example "December 2026" or "Eid")', type: 'text' },
+          { key: 'name', label: 'Budget name (for example "December 2026" or "festival")', type: 'text' },
           { key: 'month', label: 'Month (optional)', type: 'month' },
           { key: 'totalLimit', label: 'Total limit in BDT (optional)', type: 'money', placeholder: 'No limit',
             hint: 'Remaining = limit − what you really spent or saved.' }
@@ -721,7 +721,7 @@ const BudgetView = (function () {
     sel.textContent = '';
     if (!d.list.length) {
       sel.hidden = true;
-      box.appendChild(make('p', 'muted small', 'No budget yet. Plan a month, a trip or Eid, and see planned vs real spending here.'));
+      box.appendChild(make('p', 'muted small', 'No budget yet. Plan a month, a trip or festival, and see planned vs real spending here.'));
       const b = make('button', 'btn small primary', 'Create a budget');
       b.type = 'button';
       b.addEventListener('click', function () { goto(); setTimeout(function () { budgetForm(null); }, 50); });
