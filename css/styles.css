@@ -289,15 +289,26 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 
 select {
   cursor: pointer;
+  color-scheme: inherit;   /* the drop-down list follows the page theme (Auto on a dark device = dark list) */
 }
 
-:root[data-theme="light"] select,
-:root:not([data-theme="dark"]) select {
-  color-scheme: light;
+/* Drop-down list rows: always readable, in every theme. The list is drawn by the browser, so the
+   colours are set on the options themselves and not left to the system highlight. */
+select option,
+select optgroup {
+  background-color: var(--surface);
+  color: var(--text);
 }
 
-:root[data-theme="dark"] select {
-  color-scheme: dark;
+select option:checked,
+select option:hover,
+select option:focus {
+  background-color: var(--brand);
+  color: var(--brand-ink);
+}
+
+select option:disabled {
+  color: var(--muted);
 }
 
 input[type="checkbox"] {
