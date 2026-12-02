@@ -333,7 +333,19 @@ const EntryForm = (function () {
     onCurrencyChange();
     clearErrors();
     clearPlan();
+    const dateEl = $('f-date');
+    if (dateEl) {
+      const today = todayLocal();
+      dateEl.max = today;
+      dateEl.value = today;
+    }
     entryId = newId();
+  }
+
+  /** Keeps the date input's max date synced with today (handles midnight rollover). */
+  function onShow() {
+    const dateEl = $('f-date');
+    if (dateEl) dateEl.max = todayLocal();
   }
 
   /** Leaves edit mode and returns the form to a clean "add" state. */
@@ -342,7 +354,6 @@ const EntryForm = (function () {
     resetFields();
     $('f-category').value = '';
     $('f-institution').value = '';
-    $('f-date').value = todayLocal();
     clearErrors();
     applyMode();
   }
@@ -587,6 +598,7 @@ const EntryForm = (function () {
     if (btnDiscard) btnDiscard.addEventListener('click', discardOffline);
     const rm = $('plan-link-remove');
     if (rm) rm.addEventListener('click', clearPlan);
+    window.addEventListener('focus', onShow);
     applyMode();
     watchShell();
   }
@@ -606,6 +618,7 @@ const EntryForm = (function () {
   const api = {
     init: init,
     load: load,
+    onShow: onShow,
     clear: clear,
     getLists: getLists,
     startEdit: startEdit,

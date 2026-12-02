@@ -2,18 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self';">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#0d9488">
   <title>RM FinCore — Your Money. One Clear View.</title>
-  <script>
-    (function(){
-      try {
-        var t = localStorage.getItem('ft_theme') || 'system';
-        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-      } catch(e){}
-    })();
-  </script>
+  <script src="js/theme-init.js"></script>
   <link rel="stylesheet" href="css/styles.css">
   <link rel="stylesheet" href="css/settings.css">
   <link rel="stylesheet" href="css/offline.css">
@@ -126,7 +120,7 @@
 
           <div style="text-align:center; margin-top:14px;">
             <button id="btn-resend-otp" class="btn ghost small" type="button" disabled>
-              <span>Resend Code</span> <span id="rec-resend-count">(60s)</span>
+              <span>Resend Code</span> <span id="rec-resend-count">(300s)</span>
             </button>
           </div>
         </form>

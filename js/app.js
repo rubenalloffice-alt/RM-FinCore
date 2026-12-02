@@ -31,6 +31,7 @@
     });
     $('view-title').textContent = TITLES[view];
     if (view === 'dashboard') DashboardView.show();
+    if (view === 'add' && EntryForm.onShow) EntryForm.onShow();
     if (view === 'settings') Settings.show();
     if (view === 'entries') Entries.show();
     if (view === 'budget') BudgetView.show();
@@ -276,7 +277,7 @@
       $('rec-otp-step1').hidden = true;
       $('form-rec-otp').hidden = false;
       startOtpCountdown(res.expiresInSec || 300);
-      startResendCooldown(res.cooldownSec || 60);
+      startResendCooldown(res.cooldownSec || 300);
       $('input-rec-otp').focus();
     } catch (e) {
       if (e.code === 'OTP_RATE_LIMITED' && e.details && e.details.retryAfterSec) {
@@ -296,7 +297,7 @@
     try {
       const res = await Api.call('requestPinReset', {}, { noToken: true });
       startOtpCountdown(res.expiresInSec || 300);
-      startResendCooldown(res.cooldownSec || 60);
+      startResendCooldown(res.cooldownSec || 300);
       Ui.toast('New verification code sent to your email.');
     } catch (e) {
       if (e.code === 'OTP_RATE_LIMITED' && e.details && e.details.retryAfterSec) {

@@ -320,7 +320,7 @@ const ReportsView = (function () {
     if (prev) prev.disabled = loading || month <= '2000-01';
     if (next) next.disabled = loading || month >= currentMonth();
 
-    ['r-t-income', 'r-t-expense', 'r-t-net', 'r-t-rate'].forEach(function (id) {
+    ['r-income', 'r-expense', 'r-net', 'r-count'].forEach(function (id) {
       const el = $(id);
       if (el) el.classList.toggle('skeleton', loading);
     });
@@ -331,7 +331,7 @@ const ReportsView = (function () {
       $('r-inc-cats').innerHTML = '<div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div>';
     } else {
       $('r-status').textContent = '';
-      ['r-t-income', 'r-t-expense', 'r-t-net', 'r-t-rate'].forEach(function (id) {
+      ['r-income', 'r-expense', 'r-net', 'r-count'].forEach(function (id) {
         const el = $(id);
         if (el) el.classList.add('fade-in');
       });
