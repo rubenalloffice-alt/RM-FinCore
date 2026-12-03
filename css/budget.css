@@ -67,6 +67,7 @@
 .bd-form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
 .bd-check { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .bd-check label { margin: 0; }
+.bd-dialog .field[hidden] { display: none; }
 
 /* banner in Add Entry */
 .plan-link-box { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
@@ -122,6 +123,51 @@
 .lim-t-over { color: var(--danger); }
 .lim-t-ok { color: var(--muted); }
 .dash-limits-card { margin-bottom: 20px; }
+.dash-debts-card { margin-bottom: 20px; }
+
+/* Inline calculator operator bar & live preview (G1 / G2 / G3) */
+.calc-preview { display: block; height: 1.35em; line-height: 1.35; margin: 4px 0 0; font-weight: 700; color: var(--brand); white-space: nowrap; }
+.calc-preview[hidden] { display: block !important; visibility: hidden; }
+.calc-bar { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.calc-btn {
+  flex: 1 1 28px; min-width: 0; min-height: 32px; padding: 4px 2px;
+  font: inherit; font-weight: 700; font-size: 0.92rem; line-height: 1;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface-raised); color: var(--text); cursor: pointer;
+}
+.calc-btn:hover { border-color: var(--brand); color: var(--brand); }
+.calc-btn:active { transform: scale(0.96); }
+.fee-grid { margin-top: 12px; }
+@media (max-width: 520px) {
+  .fee-grid { grid-template-columns: 1fr; }
+}
+
+/* Budget / Debts sub-tabs */
+.bd-subnav {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: 14px; padding: 5px; margin-bottom: 14px;
+}
+.bd-sub-btn {
+  font: inherit; font-weight: 700; font-size: 0.9rem; color: var(--muted);
+  background: none; border: 0; border-radius: 10px; padding: 10px 8px; cursor: pointer;
+}
+.bd-sub-btn.active { background: var(--brand); color: #ffffff; }
+
+/* Debts (G3) */
+.db-dash-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+.db-dash-tile {
+  padding: 10px 12px; border-radius: var(--radius-sm);
+  background: var(--surface-raised); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+}
+.db-filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.db-filter-btn.active { background: var(--brand); color: #ffffff; border-color: var(--brand); }
+.db-type-borrowed { background: var(--danger-bg); color: var(--danger); }
+.db-type-lent { background: var(--ok-bg); color: var(--ok); }
+.db-pay-list { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.db-pay-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.db-pay-row .btn { width: auto; flex: 0 0 auto; min-height: 26px; padding: 2px 8px; }
 
 /* report section */
 .r-budget-card { overflow-x: auto; }

@@ -15,10 +15,12 @@ const EntryForm = (function () {
 
   const $ = function (id) { return document.getElementById(id); };
   const SAVINGS = ['Deposit', 'Withdrawal'];
-  const FIELDS = ['date', 'amount', 'currency', 'rate', 'category', 'institution', 'details'];
+  const FIELDS = ['date', 'amount', 'currency', 'rate', 'category', 'institution', 'planId', 'fee', 'feeCategory', 'details'];
   const LISTS_KEY = 'ft_lists';   // localStorage: last lists from the server (not secret)
+  const PLANS_KEY = 'ft_plan_choices';
 
   let lists = null;       // { categories, institutions, currencies } from the server
+  let planGroups = [];    // [{ budgetId, name, items }] for G1 dropdown
   let type = 'Expense';   // currently selected entry type
   let mode = 'add';       // 'add' or 'edit'
   let entryId = '';       // id for the entry being typed or edited
@@ -27,6 +29,8 @@ const EntryForm = (function () {
   let saving = false;     // blocks double taps
   let inited = false;     // init() runs only once
   let loadPromise = null; // shares one in-flight load between callers
+  let amountCalc = null;  // Calc controller on #f-amount
+  let feeCalc = null;     // Calc controller on #f-fee
 
   /** Makes a new random entry id (letters and digits, 33 chars). */
   function newId() {
@@ -50,8 +54,12 @@ const EntryForm = (function () {
     });
   }
 
-  /** Reads a positive-looking number from text; NaN when it is not one. */
+  /** Reads a positive-looking number or math expression from text; NaN when invalid. */
   function parseNumber(text) {
+    if (window.Calc) {
+      const res = Calc.evalExpr(text);
+      return res.ok ? res.value : NaN;
+    }
     const s = toAsciiDigits(text).replace(/[,\s]/g, '');
     if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return NaN;
     return Number(s);
@@ -115,10 +123,31 @@ const EntryForm = (function () {
       $('btn-cancel-edit').hidden = true;
       if ($('btn-discard-offline')) $('btn-discard-offline').hidden = true;
     }
+    const feeGroup = $('field-fee-group');
+    if (feeGroup) feeGroup.hidden = mode !== 'add';
     $('btn-save').textContent = saveLabel();
   }
 
-  /** Rebuilds category and institution choices for the current type. */
+  /** Picks default Expense category for G2 Charge / Fee. */
+  function defaultFeeCategory(expCats) {
+    const preferred = expCats.filter(function (c) { return /fee|charge|bank|service/i.test(c.label); })[0];
+    if (preferred) return preferred.value;
+    const other = expCats.filter(function (c) { return c.value === 'Other Expense'; })[0];
+    return other ? other.value : (expCats[0] ? expCats[0].value : '');
+  }
+
+  /** Fills the G2 Fee category dropdown with active Expense categories. */
+  function refreshFeeCategories() {
+    const sel = $('f-fee-cat');
+    if (!sel || !lists) return;
+    const expCats = lists.categories
+      .filter(function (c) { return c.type === 'Expense'; })
+      .map(function (c) { return { value: c.name, label: c.name }; });
+    fillSelect(sel, expCats, expCats.length ? null : 'None');
+    if (expCats.length) sel.value = defaultFeeCategory(expCats);
+  }
+
+  /** Rebuilds category, institution, and plan choices for the current type. */
   function refreshChoices() {
     if (!lists) return;
     const isSavings = SAVINGS.indexOf(type) !== -1;
@@ -132,6 +161,91 @@ const EntryForm = (function () {
     const insts = lists.institutions.map(function (i) { return { value: i.name, label: i.name }; });
     fillSelect($('f-institution'), insts, isSavings ? 'Choose an institution' : 'None');
     $('lbl-institution').textContent = isSavings ? 'Institution' : 'Institution (optional)';
+    refreshPlanChoices();
+  }
+
+  /** Populates the G1 grouped Budget Plan dropdown with items matching current type. */
+  function refreshPlanChoices() {
+    const wrap = $('field-plan');
+    const sel = $('f-plan');
+    if (!wrap || !sel) return;
+    sel.textContent = '';
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'None (not linked to a plan)';
+    sel.appendChild(noneOpt);
+
+    let count = 0;
+    let hasCurrent = false;
+    planGroups.forEach(function (g) {
+      const items = (g.items || []).filter(function (it) {
+        if (it.isDeleted || it.type !== type) return false;
+        if (it.planId === planId) return true;
+        return it.state !== 'done' && it.state !== 'skipped';
+      });
+      if (!items.length) return;
+      const og = document.createElement('optgroup');
+      og.label = g.name || 'Budget';
+      items.forEach(function (it) {
+        const opt = document.createElement('option');
+        opt.value = it.planId;
+        const left = it.remaining > 0 ? it.remaining : it.plannedAmount;
+        opt.textContent = it.title + ' (৳ ' + Ui.money(left) + (it.state === 'done' ? ' · done' : ' left') + ')';
+        og.appendChild(opt);
+        count++;
+        if (it.planId === planId) hasCurrent = true;
+      });
+      sel.appendChild(og);
+    });
+
+    if (planId && !hasCurrent) {
+      const opt = document.createElement('option');
+      opt.value = planId;
+      opt.textContent = planTitle || 'Linked plan item';
+      sel.appendChild(opt);
+      count++;
+    }
+    sel.value = planId || '';
+    wrap.hidden = count === 0;
+  }
+
+  function findPlanInGroups(id) {
+    for (let i = 0; i < planGroups.length; i++) {
+      const hit = (planGroups[i].items || []).filter(function (it) { return it.planId === id; })[0];
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function onPlanSelect() {
+    const sel = $('f-plan');
+    if (!sel) return;
+    const picked = sel.value;
+    if (!picked) {
+      clearPlan();
+      return;
+    }
+    const item = findPlanInGroups(picked);
+    planId = picked;
+    planTitle = item ? item.title : (sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : 'plan item');
+    showPlanBanner();
+    if (item) {
+      if (!$('f-amount').value.trim()) {
+        const amt = item.remaining > 0 ? item.remaining : item.plannedAmount;
+        $('f-amount').value = String(amt);
+        if (amountCalc) amountCalc.updateLive();
+        updatePreview();
+      }
+      if (SAVINGS.indexOf(type) === -1 && !$('f-category').value && item.category) {
+        $('f-category').value = item.category;
+      }
+      if (!$('f-institution').value && item.institution) {
+        $('f-institution').value = item.institution;
+      }
+      if (!$('f-details').value.trim()) {
+        $('f-details').value = item.title || '';
+      }
+    }
   }
 
   /** Fills the currency dropdown once the lists are loaded. */
@@ -176,6 +290,10 @@ const EntryForm = (function () {
       b.classList.toggle('active', b.dataset.type === type);
     });
     clearErrors();
+    if (planId) {
+      const existing = findPlanInGroups(planId);
+      if (existing && existing.type !== type) clearPlan();
+    }
     refreshChoices();
   }
 
@@ -191,6 +309,8 @@ const EntryForm = (function () {
   function clearPlan() {
     planId = '';
     planTitle = '';
+    const sel = $('f-plan');
+    if (sel) sel.value = '';
     showPlanBanner();
   }
 
@@ -214,11 +334,59 @@ const EntryForm = (function () {
     $('f-details').value = p.details || '';
     planId = p.planId;
     planTitle = p.title || p.details || '';
+    if (amountCalc) amountCalc.updateLive();
     updatePreview();
     applyMode();
+    refreshPlanChoices();
     showPlanBanner();
     gotoView('add');
     $('entry-msg').textContent = 'Check the amount, then save. This entry will be linked to the plan.';
+  }
+
+  function savePlansCache(groups) {
+    try { localStorage.setItem(PLANS_KEY, JSON.stringify(groups)); } catch (e) { /* storage blocked */ }
+  }
+
+  function useCachedPlans() {
+    try {
+      const v = JSON.parse(localStorage.getItem(PLANS_KEY) || 'null');
+      if (Array.isArray(v)) {
+        planGroups = v;
+        refreshPlanChoices();
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  /** Fetches open budget plan items for the G1 dropdown (fails silently when unsupported/offline). */
+  async function loadPlans() {
+    if (!navigator.onLine || !Api.getToken()) { useCachedPlans(); return; }
+    try {
+      const res = await Api.call('listBudgets');
+      const all = Array.isArray(res && res.budgets) ? res.budgets.filter(function (b) { return !b.isDeleted; }) : [];
+      if (!all.length) {
+        planGroups = [];
+        savePlansCache(planGroups);
+        refreshPlanChoices();
+        return;
+      }
+      const defId = res.defaultBudgetId || '';
+      all.sort(function (a, b) {
+        if (a.budgetId === defId) return -1;
+        if (b.budgetId === defId) return 1;
+        return 0;
+      });
+      const picked = all.slice(0, 3);
+      const details = await Promise.all(picked.map(function (b) {
+        return Api.call('getBudget', { budgetId: b.budgetId }).catch(function () { return null; });
+      }));
+      planGroups = details.filter(function (d) { return d && d.budget; }).map(function (d) {
+        return { budgetId: d.budget.budgetId, name: d.budget.name, items: d.items || [] };
+      });
+      savePlansCache(planGroups);
+      refreshPlanChoices();
+    } catch (e) {
+      useCachedPlans();
+    }
   }
 
   /** Remembers the lists on the phone so they are available offline. */
@@ -240,6 +408,8 @@ const EntryForm = (function () {
     if (!cached) return false;
     lists = cached;
     refreshCurrencies();
+    refreshFeeCategories();
+    useCachedPlans();
     refreshChoices();
     $('entry-msg').textContent = '';
     return true;
@@ -252,7 +422,9 @@ const EntryForm = (function () {
       lists = await Api.call('getLists');
       saveListsCache(lists);
       refreshCurrencies();
+      refreshFeeCategories();
       refreshChoices();
+      loadPlans();
       $('entry-msg').textContent = '';
     } catch (e) {
       if (e.code === 'NETWORK' && useCachedLists()) return;
@@ -284,8 +456,28 @@ const EntryForm = (function () {
     const isSavings = SAVINGS.indexOf(type) !== -1;
 
     if (!$('f-date').value) fail('date', 'Pick a date.');
-    const amount = parseNumber($('f-amount').value);
-    if (!(amount > 0)) fail('amount', 'Enter an amount greater than zero.');
+    if (amountCalc) {
+      const aRes = amountCalc.resolve();
+      if (!aRes.ok) ok = false;
+    } else {
+      const amount = parseNumber($('f-amount').value);
+      if (!(amount > 0)) fail('amount', 'Enter an amount greater than zero.');
+    }
+    if (mode === 'add' && $('f-fee')) {
+      if (feeCalc) {
+        const fRes = feeCalc.resolve();
+        if (!fRes.ok) ok = false;
+        else if (fRes.value > 0 && $('f-fee-cat') && !$('f-fee-cat').value) {
+          fail('feeCategory', 'Choose a fee category.');
+        }
+      } else {
+        const rawFee = $('f-fee').value.trim();
+        if (rawFee !== '') {
+          const feeVal = parseNumber(rawFee);
+          if (!isFinite(feeVal) || feeVal < 0) fail('fee', 'Invalid amount');
+        }
+      }
+    }
     if ($('f-currency').value !== 'BDT' && !(parseNumber($('f-rate').value) > 0)) {
       fail('rate', 'Enter the conversion rate.');
     }
@@ -315,6 +507,32 @@ const EntryForm = (function () {
     return data;
   }
 
+  /** Builds a companion Expense entry payload when G2 Charge / Fee > 0 (add mode only). */
+  function buildFeePayload(mainPayload) {
+    if (mode !== 'add' || !$('f-fee')) return null;
+    const raw = $('f-fee').value.trim();
+    if (!raw) return null;
+    const feeVal = parseNumber(raw);
+    if (!(feeVal > 0)) return null;
+    const feeCat = $('f-fee-cat') ? $('f-fee-cat').value : '';
+    const ref = mainPayload.details.trim()
+      ? mainPayload.details.trim().slice(0, 120)
+      : (mainPayload.category || mainPayload.institution || mainPayload.type);
+    const feeData = {
+      entryId: (mainPayload.entryId + '-fee').slice(0, 64),
+      type: 'Expense',
+      date: mainPayload.date,
+      amount: feeVal,
+      currency: mainPayload.currency,
+      category: feeCat,
+      institution: mainPayload.institution || '',
+      details: 'Fee (' + mainPayload.type + '): ' + ref,
+      source: 'fee'
+    };
+    if (mainPayload.currency !== 'BDT') feeData.rate = mainPayload.rate;
+    return feeData;
+  }
+
   /** True when the stored entry matches what we sent. */
   function sameEntry(sent, stored) {
     return sent.type === stored.type && sent.date === stored.date &&
@@ -323,13 +541,17 @@ const EntryForm = (function () {
       sent.details.trim() === stored.details;
   }
 
-  /** Clears the typed amount, details, category, institution, and returns the currency to BDT. */
+  /** Clears the typed amount, fee, details, category, institution, and returns the currency to BDT. */
   function resetFields() {
     $('f-amount').value = '';
+    if ($('f-fee')) $('f-fee').value = '';
     $('f-details').value = '';
     $('f-category').value = '';
     $('f-institution').value = '';
     $('f-currency').value = 'BDT';
+    if (amountCalc) amountCalc.updateLive();
+    if (feeCalc) feeCalc.updateLive();
+    refreshFeeCategories();
     onCurrencyChange();
     clearErrors();
     clearPlan();
@@ -346,6 +568,7 @@ const EntryForm = (function () {
   function onShow() {
     const dateEl = $('f-date');
     if (dateEl) dateEl.max = todayLocal();
+    if (lists && !planGroups.length) loadPlans();
   }
 
   /** Leaves edit mode and returns the form to a clean "add" state. */
@@ -364,7 +587,8 @@ const EntryForm = (function () {
     mode = 'edit';
     entryId = entry.entryId;
     planId = entry.planId || '';
-    planTitle = planId ? 'a plan item' : '';
+    const foundPlan = planId ? findPlanInGroups(planId) : null;
+    planTitle = foundPlan ? foundPlan.title : (planId ? 'a plan item' : '');
     showPlanBanner();
     setType(entry.type);
     $('f-date').value = entry.date;
@@ -372,6 +596,9 @@ const EntryForm = (function () {
     onCurrencyChange();
     $('f-rate').value = entry.currency === 'BDT' ? '' : String(entry.rate);
     $('f-amount').value = String(entry.amount);
+    if (amountCalc) amountCalc.updateLive();
+    if ($('f-fee')) $('f-fee').value = '';
+    if (feeCalc) feeCalc.updateLive();
     if (entry.category) $('f-category').value = entry.category;
     $('f-institution').value = entry.institution || '';
     $('f-details').value = entry.details;
@@ -449,9 +676,10 @@ const EntryForm = (function () {
    * @param {boolean} hold true when added without a PIN login.
    * @returns {Promise<boolean>} true when it was stored.
    */
-  async function saveOffline(payload, hold) {
+  async function saveOffline(payload, hold, feePayload) {
     try {
       await Queue.add(payload, { hold: hold });
+      if (feePayload) await Queue.add(feePayload, { hold: hold });
     } catch (e) {
       $('entry-msg').textContent = 'Could not save on this phone: ' + e.message;
       return false;
@@ -492,6 +720,7 @@ const EntryForm = (function () {
     if (!validateClient()) return;
 
     const payload = buildPayload();
+    const feePayload = buildFeePayload(payload);
     if (payload.currency !== 'BDT' && payload.rate === 1) {
       if (!window.confirm('The rate for ' + payload.currency + ' is 1. Is that correct?')) return;
     }
@@ -500,6 +729,7 @@ const EntryForm = (function () {
     saving = true;
     btn.disabled = true;
     btn.textContent = 'Saving...';
+    let mainSaved = false;
     try {
       if (mode === 'edit-offline') {
         if (Queue.updatePayload) {
@@ -528,7 +758,7 @@ const EntryForm = (function () {
         return;
       }
       if (!navigator.onLine || !Api.getToken()) {
-        await saveOffline(payload, !Api.getToken());
+        await saveOffline(payload, !Api.getToken(), feePayload);
         return;
       }
       const res = await Api.call('addEntry', payload);
@@ -537,21 +767,44 @@ const EntryForm = (function () {
         entryId = newId();
         return;
       }
+      mainSaved = true;
+      let feeRes = null;
+      if (feePayload) {
+        feeRes = await Api.call('addEntry', feePayload);
+      }
       if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
       if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
       if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
       if (window.BudgetView) BudgetView.invalidate();
-      if (typeof CategoryLimits !== 'undefined' && !res.duplicate) CategoryLimits.checkAfterSave(payload);
+      if (typeof CategoryLimits !== 'undefined' && !res.duplicate) {
+        CategoryLimits.checkAfterSave(payload);
+      }
+      if (feePayload) loadPlans();
       flashSaveSuccess('✓ Saved!');
       const linked = !!payload.planId;
-      Ui.toast(res.duplicate ? 'Already saved' : 'Saved: \u09F3 ' + Ui.money(res.entry.amountBdt) + (linked ? ' (linked to plan)' : ''));
+      let msg = res.duplicate
+        ? 'Already saved'
+        : 'Saved: \u09F3 ' + Ui.money(res.entry.amountBdt);
+      if (!res.duplicate && feeRes && feeRes.entry) {
+        msg += ' + Fee \u09F3 ' + Ui.money(feeRes.entry.amountBdt);
+      }
+      if (!res.duplicate && linked) msg += ' (linked to plan)';
+      Ui.toast(msg);
       resetFields();
-      if (linked) gotoView('budget'); else $('f-amount').focus();
+      if (linked) {
+        if (window.BudgetView && BudgetView.setSubTab) BudgetView.setSubTab('budgets');
+        gotoView('budget');
+      } else {
+        $('f-amount').focus();
+      }
     } catch (e) {
       const field = e.details && e.details.field;
       if (mode !== 'edit' && (e.code === 'NETWORK' || e.code === 'UNAUTHORIZED')) {
-        // The server could not be reached, or the login ended: keep the entry safe on the phone.
-        await saveOffline(payload, false);
+        if (mainSaved && feePayload) {
+          await saveOffline(feePayload, false, null);
+        } else {
+          await saveOffline(payload, false, feePayload);
+        }
         return;
       }
       if (e.code === 'VALIDATION' && FIELDS.indexOf(field) !== -1) {
@@ -571,10 +824,14 @@ const EntryForm = (function () {
   /** Forgets loaded data and typed values (used when locking). */
   function clear() {
     lists = null;
+    planGroups = [];
     mode = 'add';
     clearPlan();
+    refreshPlanChoices();
     $('form-entry').reset();
     $('f-date').value = todayLocal();
+    if (amountCalc) amountCalc.updateLive();
+    if (feeCalc) feeCalc.updateLive();
     clearErrors();
     applyMode();
   }
@@ -590,8 +847,24 @@ const EntryForm = (function () {
       b.addEventListener('click', function () { setType(b.dataset.type); });
     });
     $('f-currency').addEventListener('change', onCurrencyChange);
-    $('f-amount').addEventListener('input', updatePreview);
+    if (window.Calc) {
+      amountCalc = Calc.attach($('f-amount'), {
+        errorEl: document.querySelector('.ferr[data-for="amount"]'),
+        positiveMsg: 'Enter an amount greater than zero.',
+        onValueChange: updatePreview
+      });
+      if ($('f-fee')) {
+        feeCalc = Calc.attach($('f-fee'), {
+          errorEl: document.querySelector('.ferr[data-for="fee"]'),
+          allowEmpty: true,
+          allowZero: true
+        });
+      }
+    } else {
+      $('f-amount').addEventListener('input', updatePreview);
+    }
     $('f-rate').addEventListener('input', updatePreview);
+    if ($('f-plan')) $('f-plan').addEventListener('change', onPlanSelect);
     $('form-entry').addEventListener('submit', onSubmit);
     $('btn-cancel-edit').addEventListener('click', cancelEdit);
     const btnDiscard = $('btn-discard-offline');
@@ -599,6 +872,7 @@ const EntryForm = (function () {
     const rm = $('plan-link-remove');
     if (rm) rm.addEventListener('click', clearPlan);
     window.addEventListener('focus', onShow);
+    window.addEventListener('plans-changed', loadPlans);
     applyMode();
     watchShell();
   }

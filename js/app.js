@@ -77,6 +77,7 @@
     ReportsView.clear();
     Settings.clear();
     BudgetView.clear();
+    if (typeof DebtsView !== 'undefined') DebtsView.clear();
     NotificationsManager.clearPlans();
     CategoryLimits.clear();
     BudgetReport.clear();
@@ -398,6 +399,7 @@
   /** Wires all buttons and events once. */
   function init() {
     BudgetView.init();
+    if (typeof DebtsView !== 'undefined') DebtsView.init();
     DashboardView.init();
     EntryForm.init();
     PendingView.init();

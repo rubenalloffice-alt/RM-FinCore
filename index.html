@@ -331,6 +331,15 @@
           <div id="dash-limits-body"></div>
         </div>
 
+        <!-- G3: Borrowed & Lent card -->
+        <div id="dash-debts-card" class="card dash-debts-card">
+          <div class="dash-card-head">
+            <h3>Borrowed &amp; Lent</h3>
+            <button id="dash-debts-open" class="btn ghost small" type="button">Open &rarr;</button>
+          </div>
+          <div id="dash-debts-body"></div>
+        </div>
+
         <!-- Mid 2-Column Section (Cashflow Chart + Spending by Category) -->
         <div class="dash-grid-2">
           <div class="card dash-chart-card">
@@ -444,6 +453,25 @@
             <p class="ferr" data-for="institution"></p>
           </div>
 
+          <div class="field" id="field-plan" hidden>
+            <label for="f-plan">Link to Budget Plan (optional)</label>
+            <select id="f-plan"><option value="">None (not linked to a plan)</option></select>
+            <p class="ferr" data-for="planId"></p>
+          </div>
+
+          <div id="field-fee-group" class="grid2 fee-grid">
+            <div class="field">
+              <label for="f-fee">Charge / Fee (optional)</label>
+              <input id="f-fee" type="text" inputmode="decimal" placeholder="0.00">
+              <p class="ferr" data-for="fee"></p>
+            </div>
+            <div class="field" id="field-fee-cat">
+              <label for="f-fee-cat">Fee category</label>
+              <select id="f-fee-cat"></select>
+              <p class="ferr" data-for="feeCategory"></p>
+            </div>
+          </div>
+
           <div class="field">
             <label for="f-details">Details</label>
             <textarea id="f-details" rows="4" maxlength="5000" placeholder="Where, why, who... (বাংলায়ও লেখা যাবে)"></textarea>
@@ -458,31 +486,54 @@
         </form>
       </section>
 
-      <!-- BUDGET -->
+      <!-- BUDGET & DEBTS -->
       <section id="view-budget" class="view" hidden>
-        <div class="card bd-top">
-          <select id="bd-select" aria-label="Choose budget" hidden></select>
-          <div class="bd-top-actions">
-            <button id="bd-new" class="btn small primary" type="button">+ New budget</button>
-            <button id="bd-copy" class="btn small ghost" type="button" hidden>Copy to month</button>
-            <button id="bd-edit" class="btn small ghost" type="button" hidden>Edit</button>
-            <button id="bd-delete" class="btn small ghost danger-text" type="button" hidden>Delete</button>
+        <div class="bd-subnav" role="tablist" aria-label="Budget and Debts">
+          <button type="button" id="tab-bd-budgets" class="bd-sub-btn active" role="tab" aria-selected="true" data-sub="budgets">Budgets</button>
+          <button type="button" id="tab-bd-debts" class="bd-sub-btn" role="tab" aria-selected="false" data-sub="debts">Debts (Borrowed / Lent)</button>
+        </div>
+
+        <div id="bd-panel-budgets">
+          <div class="card bd-top">
+            <select id="bd-select" aria-label="Choose budget" hidden></select>
+            <div class="bd-top-actions">
+              <button id="bd-new" class="btn small primary" type="button">+ New budget</button>
+              <button id="bd-copy" class="btn small ghost" type="button" hidden>Copy to month</button>
+              <button id="bd-edit" class="btn small ghost" type="button" hidden>Edit</button>
+              <button id="bd-delete" class="btn small ghost danger-text" type="button" hidden>Delete</button>
+            </div>
           </div>
+          <div id="bd-empty" class="card bd-empty" hidden>
+            <h3>No budget yet</h3>
+            <p class="muted">Make a budget for a month, a trip or Eid. Add planned expenses, savings, loan instalments or medical costs. Plans never change your real entries.</p>
+            <button id="bd-new-empty" class="btn primary" type="button">Create your first budget</button>
+          </div>
+          <div id="bd-summary" class="card bd-summary" hidden></div>
+          <div id="bd-actions" class="bd-addbar" hidden>
+            <button id="bd-add-item" class="btn primary" type="button">+ Plan item</button>
+            <button id="bd-add-series" class="btn" type="button">+ Repeating plan (loan)</button>
+          </div>
+          <div id="bd-items"></div>
         </div>
-        <div id="bd-empty" class="card bd-empty" hidden>
-          <h3>No budget yet</h3>
-          <p class="muted">Make a budget for a month, a trip or Eid. Add planned expenses, savings, loan instalments or medical costs. Plans never change your real entries.</p>
-          <button id="bd-new-empty" class="btn primary" type="button">Create your first budget</button>
+
+        <div id="bd-panel-debts" hidden>
+          <div id="db-summary" class="card bd-summary"></div>
+          <div id="db-actions" class="bd-addbar">
+            <button id="db-add-borrowed" class="btn primary" type="button">+ Borrowed (I owe)</button>
+            <button id="db-add-lent" class="btn" type="button">+ Lent (Owed to me)</button>
+          </div>
+          <div class="db-filter-row" role="group" aria-label="Filter debts">
+            <button type="button" class="btn small ghost db-filter-btn active" data-filter="all">All</button>
+            <button type="button" class="btn small ghost db-filter-btn" data-filter="Borrowed">Borrowed</button>
+            <button type="button" class="btn small ghost db-filter-btn" data-filter="Lent">Lent</button>
+            <button type="button" class="btn small ghost db-filter-btn" data-filter="open">Open only</button>
+          </div>
+          <div id="db-list"></div>
         </div>
-        <div id="bd-summary" class="card bd-summary" hidden></div>
-        <div id="bd-actions" class="bd-addbar" hidden>
-          <button id="bd-add-item" class="btn primary" type="button">+ Plan item</button>
-          <button id="bd-add-series" class="btn" type="button">+ Repeating plan (loan)</button>
-        </div>
-        <div id="bd-items"></div>
       </section>
 
       <dialog id="bd-dialog" class="bd-dialog"><form id="bd-form" novalidate autocomplete="off"></form></dialog>
+      <dialog id="db-dialog" class="bd-dialog"><form id="db-form" novalidate autocomplete="off"></form></dialog>
 
       <!-- ENTRIES LIST -->
       <section id="view-entries" class="view" hidden>
@@ -822,6 +873,7 @@
   <script src="js/config.js"></script>
   <script src="js/api.js"></script>
   <script src="js/ui.js"></script>
+  <script src="js/calc.js"></script>
   <script src="js/month-picker.js"></script>
   <script src="js/queue.js"></script>
   <script src="js/sync.js"></script>
@@ -831,6 +883,7 @@
   <script src="js/entries.js"></script>
   <script src="js/reports.js"></script>
   <script src="js/budget.js"></script>
+  <script src="js/debts.js"></script>
   <script src="js/limits.js"></script>
   <script src="js/budget-report.js"></script>
   <script src="js/dashboard.js"></script>

@@ -1,7 +1,7 @@
 /**
  * Budget screen, dashboard Budget card and "reminder link" handling.
  *
- * A budget is a named plan (for example "December 2026" or "festival") with an optional
+ * A budget is a named plan (for example "December 2026" or "Eid") with an optional
  * total limit. Plan items inside it are only PLANS: they never change real entries.
  * A real entry is made when the owner taps "Record" (or a reminder link) and saves the
  * prefilled Add Entry form; that entry is then linked to the plan item (planId).
@@ -29,6 +29,8 @@ const BudgetView = (function () {
   let dashSeq = 0;
   let formDef = null;        // form currently shown in the dialog
   let formBusy = false;
+  let subTab = 'budgets';    // 'budgets' | 'debts'
+  let moneyCalcs = [];       // attached Calc widgets in active modal form
 
   // ---------------------------------------------------------------- helpers
 
@@ -76,8 +78,12 @@ const BudgetView = (function () {
     return ny + '-' + String(nm + 1).padStart(2, '0') + '-' + String(Math.min(d, last)).padStart(2, '0');
   }
 
-  /** Reads a number from text (Bangla digits allowed); NaN when it is not one. */
+  /** Reads a number from text (expressions and Bangla digits allowed); NaN when invalid. */
   function parseNum(text) {
+    if (window.Calc) {
+      const res = Calc.evalExpr(text);
+      return res.ok ? res.value : NaN;
+    }
     const s = String(text).replace(/[০-৯]/g, function (ch) { return String(ch.charCodeAt(0) - 0x09E6); })
       .replace(/[,\s]/g, '');
     if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return NaN;
@@ -159,6 +165,7 @@ const BudgetView = (function () {
   function renderForm(values) {
     const form = $('bd-form');
     form.textContent = '';
+    moneyCalcs = [];
     form.appendChild(make('h3', 'bd-form-title', formDef.title));
     if (formDef.note) form.appendChild(make('p', 'muted small', formDef.note));
 
@@ -184,8 +191,8 @@ const BudgetView = (function () {
       } else {
         input = document.createElement('input');
         input.type = f.type === 'money' || f.type === 'number' ? 'text' : f.type;
-        if (f.type === 'money') input.inputMode = 'decimal';
-        if (f.type === 'number') input.inputMode = 'numeric';
+        if (f.type === 'money') input.setAttribute('inputmode', 'decimal');
+        if (f.type === 'number') input.setAttribute('inputmode', 'numeric');
         if (f.placeholder) input.placeholder = f.placeholder;
       }
       input.id = id;
@@ -205,6 +212,15 @@ const BudgetView = (function () {
       err.dataset.for = f.key;
       wrap.appendChild(err);
       form.appendChild(wrap);
+
+      if (f.type === 'money' && window.Calc) {
+        moneyCalcs.push(Calc.attach(input, {
+          errorEl: err,
+          allowEmpty: !!f.allowEmpty,
+          allowZero: !!f.allowZero,
+          positiveMsg: 'Enter an amount greater than zero.'
+        }));
+      }
     });
 
     form.appendChild(make('p', 'msg bd-msg'));
@@ -235,6 +251,9 @@ const BudgetView = (function () {
     ev.preventDefault();
     if (!formDef || formBusy) return;
     if (!navigator.onLine) { showFormError({ message: 'This needs internet.' }); return; }
+    for (let i = 0; i < moneyCalcs.length; i++) {
+      if (!moneyCalcs[i].resolve().ok) return;
+    }
     const btn = $('bd-form-ok');
     formBusy = true;
     btn.disabled = true;
@@ -313,9 +332,10 @@ const BudgetView = (function () {
         : { name: '', month: todayLocal().slice(0, 7), totalLimit: '' },
       fields: function () {
         return [
-          { key: 'name', label: 'Budget name (for example "December 2026" or "festival")', type: 'text' },
+          { key: 'name', label: 'Budget name (for example "December 2026" or "Eid")', type: 'text' },
           { key: 'month', label: 'Month (optional)', type: 'month' },
           { key: 'totalLimit', label: 'Total limit in BDT (optional)', type: 'money', placeholder: 'No limit',
+            allowEmpty: true, allowZero: true,
             hint: 'Remaining = limit − what you really spent or saved.' }
         ];
       },
@@ -721,7 +741,7 @@ const BudgetView = (function () {
     sel.textContent = '';
     if (!d.list.length) {
       sel.hidden = true;
-      box.appendChild(make('p', 'muted small', 'No budget yet. Plan a month, a trip or festival, and see planned vs real spending here.'));
+      box.appendChild(make('p', 'muted small', 'No budget yet. Plan a month, a trip or Eid, and see planned vs real spending here.'));
       const b = make('button', 'btn small primary', 'Create a budget');
       b.type = 'button';
       b.addEventListener('click', function () { goto(); setTimeout(function () { budgetForm(null); }, 50); });
@@ -800,13 +820,37 @@ const BudgetView = (function () {
 
   // ---------------------------------------------------------------- wiring
 
+  /** Switches between Budgets and Debts sub-tabs inside the Budget view. */
+  function setSubTab(tab) {
+    subTab = tab === 'debts' ? 'debts' : 'budgets';
+    const bPanel = $('bd-panel-budgets');
+    const dPanel = $('bd-panel-debts');
+    const bBtn = $('tab-bd-budgets');
+    const dBtn = $('tab-bd-debts');
+    if (bPanel) bPanel.hidden = subTab !== 'budgets';
+    if (dPanel) dPanel.hidden = subTab !== 'debts';
+    if (bBtn) {
+      bBtn.classList.toggle('active', subTab === 'budgets');
+      bBtn.setAttribute('aria-selected', subTab === 'budgets' ? 'true' : 'false');
+    }
+    if (dBtn) {
+      dBtn.classList.toggle('active', subTab === 'debts');
+      dBtn.setAttribute('aria-selected', subTab === 'debts' ? 'true' : 'false');
+    }
+  }
+
   /** Asks the app shell to show the Budget screen. */
   function goto() {
+    setSubTab('budgets');
     window.dispatchEvent(new CustomEvent('goto-view', { detail: 'budget' }));
   }
 
   /** Called when the Budget tab opens. */
   async function show() {
+    if (subTab === 'debts') {
+      if (window.DebtsView) DebtsView.show();
+      return;
+    }
     try {
       await reload();
     } catch (e) {
@@ -823,6 +867,7 @@ const BudgetView = (function () {
     dashPick = '';
     loadSeq++;
     dashSeq++;
+    setSubTab('budgets');
     if ($('bd-items')) $('bd-items').textContent = '';
     if ($('dash-budget-body')) $('dash-budget-body').textContent = '';
     try { closeForm(); } catch (e) { /* not open */ }
@@ -833,6 +878,10 @@ const BudgetView = (function () {
     if (wired) return;
     wired = true;
     captureLink();
+    const tBud = $('tab-bd-budgets');
+    const tDeb = $('tab-bd-debts');
+    if (tBud) tBud.addEventListener('click', function () { setSubTab('budgets'); reload().catch(fail); });
+    if (tDeb) tDeb.addEventListener('click', function () { setSubTab('debts'); if (window.DebtsView) DebtsView.show(); });
     $('bd-select').addEventListener('change', function () {
       currentId = $('bd-select').value;
       reloadDetail().catch(fail);
@@ -862,6 +911,7 @@ const BudgetView = (function () {
     dueText: dueText,
     taka: taka,
     openPlan: openPlan,
+    setSubTab: setSubTab,
     invalidate: dropCaches
   };
   if (typeof window !== 'undefined') window.BudgetView = api;

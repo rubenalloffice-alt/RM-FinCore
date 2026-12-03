@@ -404,6 +404,7 @@ const DashboardView = (function () {
     }
     renderRecent(listRes ? listRes.entries : []);
     if (window.BudgetView) BudgetView.loadDashCard(month);
+    if (window.DebtsView) DebtsView.loadDashCard();
     if (typeof CategoryLimits !== 'undefined') CategoryLimits.loadDash(month);
     if (window.NotificationsManager && NotificationsManager.checkSnapshotStatus && report) {
       NotificationsManager.checkSnapshotStatus(month, report);
