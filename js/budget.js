@@ -14,8 +14,8 @@ const BudgetView = (function () {
   const TYPES = ['Expense', 'Deposit', 'Income', 'Withdrawal'];
   const STATE_LABEL = { planned: 'Planned', partial: 'Partly paid', done: 'Done', overdue: 'Overdue', skipped: 'Skipped' };
   const PLAN_KEY = 'ft_plan_link';          // sessionStorage: plan id waiting for the login
+  const LAST_BUDGET_KEY = 'ft_last_budget'; // localStorage: last open budget id on Budgets tab
   const PLAN_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
-  const DASH_TTL_MS = 60000;
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
     'September', 'October', 'November', 'December'];
 
@@ -24,7 +24,6 @@ const BudgetView = (function () {
   let detail = null;         // { budget, items, summary } of the open budget
   let loadSeq = 0;
   let wired = false;
-  let dashCache = null;      // { time, budgets, defaultId, details: {id: detail} }
   let dashPick = '';         // budget chosen in the dashboard dropdown
   let dashSeq = 0;
   let formDef = null;        // form currently shown in the dialog
@@ -101,6 +100,37 @@ const BudgetView = (function () {
   /** Name shown for a budget in dropdowns. */
   function budgetLabel(b) {
     return b.name + (b.month && b.name !== monthName(b.month) ? ' (' + monthName(b.month) + ')' : '');
+  }
+
+  /** Reads/saves the last open budget id cleanly (no crash if storage is blocked). */
+  function readSavedBudgetId() {
+    try { return localStorage.getItem(LAST_BUDGET_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  function saveBudgetId(id) {
+    try {
+      if (id) localStorage.setItem(LAST_BUDGET_KEY, id);
+      else localStorage.removeItem(LAST_BUDGET_KEY);
+    } catch (e) { /* storage blocked */ }
+  }
+
+  /** Picks the active budget: current -> last selected in localStorage -> current month -> first. */
+  function pickBudgetId(list) {
+    const live = (list || []).filter(function (b) { return !b.isDeleted; });
+    if (!live.length) return '';
+    if (currentId && live.some(function (b) { return b.budgetId === currentId; })) return currentId;
+    const saved = readSavedBudgetId();
+    if (saved && live.some(function (b) { return b.budgetId === saved; })) return saved;
+    const thisMonth = todayLocal().slice(0, 7);
+    const byMonth = live.filter(function (b) { return b.month === thisMonth; })[0];
+    return byMonth ? byMonth.budgetId : live[0].budgetId;
+  }
+
+  /** Non-deleted budgets formatted as "Name (Month)" options. */
+  function budgetOptions() {
+    return budgets
+      .filter(function (b) { return !b.isDeleted; })
+      .map(function (b) { return { value: b.budgetId, label: budgetLabel(b) }; });
   }
 
   /** Tells other screens that money data changed. */
@@ -284,12 +314,16 @@ const BudgetView = (function () {
     const type = values.type || 'Expense';
     const isMoney = type === 'Income' || type === 'Expense';
     const c = choicesFor(type);
-    const f = [
+    const f = [];
+    if (!repeating) {
+      f.push({ key: 'budgetId', label: 'Budget', type: 'select', options: budgetOptions() });
+    }
+    f.push(
       { key: 'title', label: 'Name (for example "Rent", "Doctor visit")', type: 'text' },
       { key: 'type', label: 'Type', type: 'select', rerender: true, options: TYPES.map(function (t) {
         return { value: t, label: t === 'Deposit' ? 'Deposit / savings' : (t === 'Expense' ? 'Expense (purchase, loan, medical...)' : t) };
       }) }
-    ];
+    );
     if (isMoney) {
       f.push({ key: 'category', label: 'Category', type: 'select',
         options: [{ value: '', label: 'Choose a category' }].concat(c.cats) });
@@ -352,6 +386,7 @@ const BudgetView = (function () {
           const id = newId('b');
           const res = await Api.call('addBudget', Object.assign({ budgetId: id }, body));
           currentId = res.budget.budgetId;
+          saveBudgetId(currentId);
         }
         dropCaches();
         await reload();
@@ -386,6 +421,7 @@ const BudgetView = (function () {
         const res = await Api.call('copyBudget', body);
         dropCaches();
         currentId = res.budget.budgetId;
+        saveBudgetId(currentId);
         await reload();
         Ui.toast(res.created + ' plan items copied' + (res.merged ? ' into the existing budget' : '') +
           (res.skippedSeries ? ' (' + res.skippedSeries + ' loan item' + (res.skippedSeries === 1 ? '' : 's') + ' not copied)' : ''));
@@ -396,9 +432,11 @@ const BudgetView = (function () {
   /** Dialog: add or edit one plan item. */
   function itemForm(item) {
     const base = item
-      ? { title: item.title, type: item.type, category: item.category, institution: item.institution,
-        plannedAmount: item.plannedAmount, dueDate: item.dueDate, dueTime: item.dueTime, notify: item.notify, notes: item.notes }
-      : { title: '', type: 'Expense', category: '', institution: '', plannedAmount: '', dueDate: '', dueTime: '', notify: false, notes: '' };
+      ? { budgetId: item.budgetId || currentId, title: item.title, type: item.type, category: item.category,
+        institution: item.institution, plannedAmount: item.plannedAmount, dueDate: item.dueDate,
+        dueTime: item.dueTime, notify: item.notify, notes: item.notes }
+      : { budgetId: currentId, title: '', type: 'Expense', category: '', institution: '',
+        plannedAmount: '', dueDate: '', dueTime: '', notify: false, notes: '' };
     openForm({
       title: item ? 'Edit plan item' : 'New plan item',
       submit: item ? 'Save changes' : 'Add to budget',
@@ -406,15 +444,22 @@ const BudgetView = (function () {
       values: base,
       fields: function (v) { return itemFields(v, false); },
       run: async function (v) {
+        const targetId = v.budgetId || (item ? item.budgetId : currentId);
         const body = Object.assign(itemPayload(v), { dueDate: v.dueDate || '' });
         if (item) {
-          await Api.call('updatePlanItem', Object.assign({ planId: item.planId, budgetId: item.budgetId }, body));
+          await Api.call('updatePlanItem', Object.assign({ planId: item.planId, budgetId: targetId }, body));
         } else {
-          await Api.call('addPlanItem', Object.assign({ planId: newId('p'), budgetId: currentId }, body));
+          await Api.call('addPlanItem', Object.assign({ planId: newId('p'), budgetId: targetId }, body));
         }
         dropCaches();
-        await reloadDetail();
-        Ui.toast(item ? 'Plan item updated' : 'Plan item added');
+        await reload();
+        if (targetId && targetId !== currentId) {
+          const dest = budgets.filter(function (b) { return b.budgetId === targetId; })[0];
+          const destName = dest ? dest.name : 'budget';
+          Ui.toast((item ? 'Moved to ' : 'Added to ') + destName);
+        } else {
+          Ui.toast(item ? 'Plan item updated' : 'Plan item added');
+        }
       }
     });
   }
@@ -455,7 +500,8 @@ const BudgetView = (function () {
           onUpdate: function (fresh) {
             if (my !== loadSeq) return;
             budgets = fresh.budgets;
-            if (!budgets.some(function (b) { return b.budgetId === currentId; })) currentId = fresh.defaultBudgetId || '';
+            currentId = pickBudgetId(budgets);
+            saveBudgetId(currentId);
             fillSelect();
             render();
           }
@@ -463,7 +509,8 @@ const BudgetView = (function () {
       : await Api.call('listBudgets');
     if (my !== loadSeq) return;
     budgets = res.budgets;
-    if (!budgets.some(function (b) { return b.budgetId === currentId; })) currentId = res.defaultBudgetId || '';
+    currentId = pickBudgetId(budgets);
+    saveBudgetId(currentId);
     fillSelect();
     await reloadDetail(force);
   }
@@ -702,12 +749,14 @@ const BudgetView = (function () {
       await Api.call('deleteBudget', { budgetId: b.budgetId });
       dropCaches();
       currentId = '';
+      saveBudgetId('');
       await reload();
       Ui.toast('Budget deleted', {
         label: 'Undo', run: async function () {
           try {
             await Api.call('deleteBudget', { budgetId: b.budgetId, restore: true });
             currentId = b.budgetId;
+            saveBudgetId(currentId);
             dropCaches();
             await reload();
           } catch (e) { fail(e); }
@@ -902,6 +951,7 @@ const BudgetView = (function () {
     if (tDeb) tDeb.addEventListener('click', function () { setSubTab('debts'); if (window.DebtsView) DebtsView.show(); });
     $('bd-select').addEventListener('change', function () {
       currentId = $('bd-select').value;
+      saveBudgetId(currentId);
       reloadDetail().catch(fail);
     });
     $('bd-new').addEventListener('click', function () { budgetForm(null); });

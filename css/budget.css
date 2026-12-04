@@ -2,10 +2,10 @@
 
 .bd-top { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 16px; }
 .bd-top select { flex: 1 1 220px; min-width: 0; }
-.bd-top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.bd-top-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .bd-empty { text-align: center; }
 .bd-empty .btn { margin-top: 8px; }
-.bd-addbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.bd-addbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
 .bd-none { text-align: center; padding: 24px 0; }
 
 .bd-sum-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
@@ -74,12 +74,18 @@
   background: var(--info-bg); color: var(--info); border-radius: var(--radius-sm); padding: 10px 14px; margin-bottom: 14px; font-weight: 600; font-size: 0.9rem; }
 
 @media (max-width: 640px) {
+  .bd-top { gap: 10px; }
+  .bd-top select { flex: 1 1 100%; width: 100%; }
+  .bd-top-actions { width: 100%; }
+  .bd-addbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
+  .bd-addbar .btn, .bd-addbar .btn.primary { width: 100%; min-width: 0; margin-top: 0; padding: 10px 8px; font-size: 0.88rem; text-align: center; }
   .bd-sum-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* keep buttons compact (the global .btn.primary is full width) */
 .bd-item-actions .btn, .bd-addbar .btn, .bd-top-actions .btn, .bd-empty .btn, .bd-form-actions .btn,
 .dash-budget-card .btn { width: auto; flex: 0 0 auto; }
+.bd-top-actions .btn.primary, .bd-addbar .btn.primary { margin-top: 0; }
 .bd-addbar .btn.primary { min-width: 140px; }
 
 /* bell: plan reminders */
