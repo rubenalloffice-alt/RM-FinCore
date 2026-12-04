@@ -339,11 +339,8 @@ const DashboardView = (function () {
     }
   }
 
-  const CACHE_TTL_MS = 180000; // 3 minutes quick cache
-  const cache = {};
-
   function invalidateCache() {
-    Object.keys(cache).forEach(function (k) { delete cache[k]; });
+    if (window.AppStore) AppStore.invalidate(['reports', 'balances', 'entries']);
   }
 
   function setLoadingState(loading) {
@@ -414,35 +411,55 @@ const DashboardView = (function () {
   async function load(force) {
     const my = ++seq;
     updateGreeting();
+    updateMonthBar();
 
-    // Instant switch if present in fresh cache
-    const cached = cache[month];
-    if (!force && cached && (Date.now() - cached.time < CACHE_TTL_MS)) {
-      updateMonthBar();
-      applyData(cached.report, cached.listRes, cached.balances);
-      return;
+    const asOf = todayLocal();
+    const entryQuery = { month: month, limit: 5 };
+    const hasStore = typeof AppStore !== 'undefined';
+
+    if (hasStore && !force && month === currentMonth() && !AppStore.has('report', month)) {
+      setLoadingState(true);
+      try {
+        await AppStore.bootstrap({ month: month, asOf: asOf });
+      } catch (e) {
+        /* fallback below handles errors cleanly */
+      }
+      if (my !== seq) return;
     }
 
-    setLoadingState(true);
+    const needSkeleton = force || !hasStore || !AppStore.has('report', month);
+    if (needSkeleton) setLoadingState(true);
+
+    let curReport = null;
+    let curListRes = { entries: [] };
+    let curBalances = null;
+    const applyLatest = function () {
+      if (my !== seq) return;
+      applyData(curReport, curListRes, curBalances);
+    };
 
     try {
-      const [report, listRes, balances] = await Promise.all([
-        Api.call('getReport', { month: month }).catch(function () { return null; }),
-        Api.call('listEntries', { month: month, limit: 5 }).catch(function () { return { entries: [] }; }),
-        Api.call('getBalances', { asOf: todayLocal() }).catch(function () { return null; })
+      const results = await Promise.all([
+        hasStore
+          ? AppStore.getReport(month, { force: !!force, onUpdate: function (r) { curReport = r; applyLatest(); } }).catch(function () { return null; })
+          : Api.call('getReport', { month: month }).catch(function () { return null; }),
+        hasStore
+          ? AppStore.getEntries(entryQuery, { force: !!force, onUpdate: function (l) { curListRes = l; applyLatest(); } }).catch(function () { return { entries: [] }; })
+          : Api.call('listEntries', entryQuery).catch(function () { return { entries: [] }; }),
+        hasStore
+          ? AppStore.getBalances(asOf, { force: !!force, onUpdate: function (b) { curBalances = b; applyLatest(); } }).catch(function () { return null; })
+          : Api.call('getBalances', { asOf: asOf }).catch(function () { return null; })
       ]);
 
       if (my !== seq) return;
 
-      cache[month] = {
-        report: report,
-        listRes: listRes,
-        balances: balances,
-        time: Date.now()
-      };
+      curReport = results[0];
+      curListRes = results[1];
+      curBalances = results[2];
 
       setLoadingState(false);
-      applyData(report, listRes, balances);
+      applyData(curReport, curListRes, curBalances);
+      if (hasStore) AppStore.schedulePrefetch(month);
 
     } catch (e) {
       if (my === seq) {

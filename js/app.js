@@ -7,6 +7,7 @@
   const $ = function (id) { return document.getElementById(id); };
   const TITLES = { dashboard: 'Dashboard', add: 'Add', entries: 'Entries', budget: 'Budget', reports: 'Reports', settings: 'Settings' };
   let guest = false;   // true while the app is open without a PIN login (offline entry only)
+  let currentView = 'dashboard';
 
   /** Shows exactly one of the three top-level screens. */
   function showScreen(name) {
@@ -23,6 +24,7 @@
       Ui.toast('This needs internet and your PIN.');
       return;
     }
+    currentView = view;
     Object.keys(TITLES).forEach(function (v) {
       $('view-' + v).hidden = v !== view;
     });
@@ -40,6 +42,7 @@
 
   /** Opens the main app and loads what the Add form needs. */
   function enterApp() {
+    if ($('btn-refresh')) $('btn-refresh').hidden = false;
     showScreen('shell');
     showView('dashboard');   // this already loads the dashboard once
     EntryForm.load();
@@ -54,6 +57,7 @@
   /** Opens the app without a PIN, only for noting entries while offline. */
   function enterGuest() {
     guest = true;
+    if ($('btn-refresh')) $('btn-refresh').hidden = true;
     showScreen('shell');
     showView('add');
     EntryForm.load();
@@ -71,6 +75,7 @@
 
   /** Clears everything that was loaded from the server. */
   function wipeScreens() {
+    if (typeof AppStore !== 'undefined') AppStore.clear();
     DashboardView.clear();
     EntryForm.clear();
     Entries.clear();
@@ -81,6 +86,33 @@
     NotificationsManager.clearPlans();
     CategoryLimits.clear();
     BudgetReport.clear();
+  }
+
+  /** Forces a fresh sync from Google Sheets (bypassing client & server caches). */
+  async function onRefreshClick() {
+    if (guest || !navigator.onLine || !Api.getToken()) {
+      Ui.toast('Sync needs internet and your PIN.');
+      return;
+    }
+    const btn = $('btn-refresh');
+    if (btn) { btn.disabled = true; btn.classList.add('is-syncing'); }
+    try {
+      const hasStore = typeof AppStore !== 'undefined';
+      const res = hasStore ? await AppStore.forceRefreshAll() : { ok: false };
+      const forceEach = !(res && res.ok);
+      if (currentView === 'dashboard') await DashboardView.load(forceEach);
+      else if (currentView === 'entries') await Entries.refresh(forceEach);
+      else if (currentView === 'budget') await BudgetView.show();
+      else if (currentView === 'reports') await ReportsView.refresh(forceEach);
+      else if (currentView === 'settings') await Settings.show(true);
+      await EntryForm.load(forceEach);
+      if (typeof NotificationsManager !== 'undefined') await NotificationsManager.refreshPlans(forceEach);
+      Ui.toast('Synced latest data from Google Sheet');
+    } catch (e) {
+      Ui.toast(e && e.message ? e.message : 'Sync failed.', null, 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.classList.remove('is-syncing'); }
+    }
   }
 
   /** Sets the Online/Offline icon state (Green Online / Red No-Internet). */
@@ -413,6 +445,8 @@
     if (sideLock) sideLock.addEventListener('click', lockNow);
     const mobileLock = $('btn-mobile-lock');
     if (mobileLock) mobileLock.addEventListener('click', lockNow);
+    const refreshBtn = $('btn-refresh');
+    if (refreshBtn) refreshBtn.addEventListener('click', onRefreshClick);
 
     // Desktop Collapsible Sidebar Toggle (persisted)
     const SIDEBAR_KEY = 'ft_sidebar_collapsed';

@@ -49,6 +49,9 @@ const DebtsView = (function () {
   }
 
   function invalidateCaches(syncTx) {
+    if (window.AppStore) {
+      AppStore.invalidate(syncTx ? ['debts', 'entries', 'reports', 'balances', 'limits', 'budgets', 'reminders'] : ['debts']);
+    }
     if (syncTx) {
       if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
       if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
@@ -531,29 +534,42 @@ const DebtsView = (function () {
     });
   }
 
-  async function reload() {
+  async function reload(force) {
     const my = ++loadSeq;
-    try {
-      const res = await Api.call('listDebts');
-      if (my !== loadSeq) return;
+    const hasStore = typeof AppStore !== 'undefined';
+    if (hasStore) await AppStore.waitBootstrap();
+    if (my !== loadSeq) return;
+    const applyRes = function (res) {
       debts = Array.isArray(res && res.debts) ? res.debts : [];
       totals = (res && res.totals) || null;
+      render();
+      renderDashCard();
+    };
+    try {
+      const res = hasStore
+        ? await AppStore.getDebts({
+            force: !!force,
+            onUpdate: function (fresh) { if (my === loadSeq) applyRes(fresh); }
+          })
+        : await Api.call('listDebts');
+      if (my !== loadSeq) return;
+      applyRes(res);
     } catch (e) {
       if (my !== loadSeq) return;
       debts = [];
       totals = null;
+      render();
+      renderDashCard();
     }
-    render();
-    renderDashCard();
   }
 
   async function loadDashCard() {
     if (!navigator.onLine || !Api.getToken()) return;
-    await reload();
+    await reload(false);
   }
 
-  function show() {
-    reload();
+  function show(force) {
+    reload(force === true);
   }
 
   function clear() {

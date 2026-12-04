@@ -105,7 +105,7 @@ const BudgetView = (function () {
 
   /** Tells other screens that money data changed. */
   function dropCaches() {
-    dashCache = null;
+    if (window.AppStore) AppStore.invalidate(['budgets', 'reminders']);
     if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
     if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
   }
@@ -443,27 +443,49 @@ const BudgetView = (function () {
 
   // ---------------------------------------------------------------- loading
 
-  /** Loads the budget list and the open budget. */
-  async function reload() {
+  /** Loads the budget list and the open budget (reuses AppStore when available). */
+  async function reload(force) {
     const my = ++loadSeq;
-    const res = await Api.call('listBudgets');
+    const hasStore = typeof AppStore !== 'undefined';
+    if (hasStore) await AppStore.waitBootstrap();
+    if (my !== loadSeq) return;
+    const res = hasStore
+      ? await AppStore.getBudgets({
+          force: !!force,
+          onUpdate: function (fresh) {
+            if (my !== loadSeq) return;
+            budgets = fresh.budgets;
+            if (!budgets.some(function (b) { return b.budgetId === currentId; })) currentId = fresh.defaultBudgetId || '';
+            fillSelect();
+            render();
+          }
+        })
+      : await Api.call('listBudgets');
     if (my !== loadSeq) return;
     budgets = res.budgets;
     if (!budgets.some(function (b) { return b.budgetId === currentId; })) currentId = res.defaultBudgetId || '';
     fillSelect();
-    await reloadDetail();
+    await reloadDetail(force);
   }
 
-  /** Loads the open budget with its items. */
-  async function reloadDetail() {
+  /** Loads the open budget with its items (reuses AppStore when available). */
+  async function reloadDetail(force) {
     const my = ++loadSeq;
     if (!currentId) { detail = null; render(); return; }
-    const res = await Api.call('getBudget', { budgetId: currentId });
+    const hasStore = typeof AppStore !== 'undefined';
+    const applyDetail = function (res) {
+      detail = res;
+      budgets = budgets.map(function (b) { return b.budgetId === currentId ? Object.assign({}, b, res.budget, { summary: res.summary }) : b; });
+      render();
+    };
+    const res = hasStore
+      ? await AppStore.getBudget(currentId, {
+          force: !!force,
+          onUpdate: function (fresh) { if (my === loadSeq) applyDetail(fresh); }
+        })
+      : await Api.call('getBudget', { budgetId: currentId });
     if (my !== loadSeq) return;
-    detail = res;
-    // keep the list summary of this budget fresh
-    budgets = budgets.map(function (b) { return b.budgetId === currentId ? Object.assign({}, b, res.budget, { summary: res.summary }) : b; });
-    render();
+    applyDetail(res);
   }
 
   /** Fills the budget dropdown. */
@@ -696,23 +718,19 @@ const BudgetView = (function () {
 
   // ---------------------------------------------------------------- dashboard card
 
-  /** Loads (with a short cache) the budget list and one budget for the dashboard card. */
+  /** Loads (via AppStore) the budget list and one budget for the dashboard card. */
   async function dashData(month) {
-    const fresh = dashCache && Date.now() - dashCache.time < DASH_TTL_MS;
-    if (!fresh) {
-      const res = await Api.call('listBudgets');
-      dashCache = { time: Date.now(), budgets: res.budgets, defaultId: res.defaultBudgetId, details: {} };
-    }
-    const list = dashCache.budgets;
+    const hasStore = typeof AppStore !== 'undefined';
+    const res = hasStore ? await AppStore.getBudgets() : await Api.call('listBudgets');
+    const list = res.budgets;
     let id = dashPick && list.some(function (b) { return b.budgetId === dashPick; }) ? dashPick : '';
     if (!id) {
       const byMonth = list.filter(function (b) { return b.month === month; })[0];
-      id = byMonth ? byMonth.budgetId : dashCache.defaultId;
+      id = byMonth ? byMonth.budgetId : res.defaultBudgetId;
     }
     let det = null;
     if (id) {
-      det = dashCache.details[id];
-      if (!det) { det = await Api.call('getBudget', { budgetId: id }); dashCache.details[id] = det; }
+      det = hasStore ? await AppStore.getBudget(id) : await Api.call('getBudget', { budgetId: id });
     }
     return { list: list, id: id, detail: det };
   }
@@ -863,10 +881,10 @@ const BudgetView = (function () {
     budgets = [];
     currentId = '';
     detail = null;
-    dashCache = null;
     dashPick = '';
     loadSeq++;
     dashSeq++;
+    if (window.AppStore) AppStore.invalidate(['budgets', 'reminders']);
     setSubTab('budgets');
     if ($('bd-items')) $('bd-items').textContent = '';
     if ($('dash-budget-body')) $('dash-budget-body').textContent = '';

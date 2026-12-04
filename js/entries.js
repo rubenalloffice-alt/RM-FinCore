@@ -166,11 +166,8 @@ const Entries = (function () {
       (res.total > res.entries.length ? ' (showing the first ' + res.entries.length + ', use filters to narrow down)' : '');
   }
 
-  const CACHE_TTL_MS = 180000;
-  const cache = {};
-
   function invalidateCache() {
-    Object.keys(cache).forEach(function (k) { delete cache[k]; });
+    if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets']);
   }
 
   function setLoadingState(loading) {
@@ -217,23 +214,37 @@ const Entries = (function () {
     if (f.search) query.search = f.search;
     if (f.includeDeleted) query.includeDeleted = true;
 
-    const cacheKey = JSON.stringify(query);
-    const cached = cache[cacheKey];
-    if (!force && cached && (Date.now() - cached.time < CACHE_TTL_MS)) {
-      updateMonthBar();
-      renderTiles(cached.report);
-      renderList(cached.listRes);
-      return;
-    }
+    updateMonthBar();
+    const hasStore = typeof AppStore !== 'undefined';
+    if (hasStore) await AppStore.waitBootstrap();
+    if (my !== seq) return;
 
-    setLoadingState(true);
+    const cached = hasStore && !force && AppStore.has('entries', query) && AppStore.has('report', month);
+    if (!cached) setLoadingState(true);
+
     let listRes = null;
     let report = null;
     let failure = null;
     try {
       const results = await Promise.all([
-        Api.call('listEntries', query),
-        Api.call('getReport', { month: month }).catch(function () { return null; })
+        hasStore
+          ? AppStore.getEntries(query, {
+              force: !!force,
+              onUpdate: function (freshList) {
+                if (my !== seq) return;
+                renderList(freshList);
+              }
+            })
+          : Api.call('listEntries', query),
+        hasStore
+          ? AppStore.getReport(month, {
+              force: !!force,
+              onUpdate: function (freshRep) {
+                if (my !== seq) return;
+                renderTiles(freshRep);
+              }
+            }).catch(function () { return null; })
+          : Api.call('getReport', { month: month }).catch(function () { return null; })
       ]);
       listRes = results[0];
       report = results[1];
@@ -249,11 +260,6 @@ const Entries = (function () {
       $('list-info').textContent = 'Could not load entries: ' + failure.message;
       return;
     }
-    cache[cacheKey] = {
-      listRes: listRes,
-      report: report,
-      time: Date.now()
-    };
     renderList(listRes);
   }
 

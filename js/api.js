@@ -54,8 +54,13 @@ const Api = (function () {
    * One HTTP attempt. Returns the parsed JSON, or {_nonjson:true} when the
    * reply is not JSON (for example a Google error page).
    */
-  async function postOnce(url, body) {
+  async function postOnce(url, body, externalSignal) {
+    if (externalSignal && externalSignal.aborted) {
+      throw new ApiError('ABORTED', 'Request cancelled.');
+    }
     const ctrl = new AbortController();
+    const onAbort = function () { ctrl.abort(); };
+    if (externalSignal) externalSignal.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(function () { ctrl.abort(); }, APP.TIMEOUT_MS);
     try {
       const res = await fetch(url, {
@@ -69,28 +74,44 @@ const Api = (function () {
       try { return JSON.parse(text); } catch (e) { return { _nonjson: true }; }
     } finally {
       clearTimeout(timer);
+      if (externalSignal) externalSignal.removeEventListener('abort', onAbort);
     }
   }
 
   /**
    * Calls one backend action and returns its data.
-   * Throws ApiError (code NETWORK when the server cannot be reached).
+   * Throws ApiError (code NETWORK when the server cannot be reached, ABORTED if cancelled).
    */
   async function call(action, data, options) {
     const url = getUrl();
     if (!url) throw new ApiError('NO_URL', 'Server URL is not set.');
+    const externalSignal = options && options.signal ? options.signal : null;
+    if (externalSignal && externalSignal.aborted) {
+      throw new ApiError('ABORTED', 'Request cancelled.');
+    }
     const useToken = !(options && options.noToken);
     const body = { action: action, token: useToken ? getToken() : '', data: data || {} };
 
     let resp = null;
     for (let attempt = 1; attempt <= APP.RETRIES; attempt++) {
       try {
-        resp = await postOnce(url, body);
+        resp = await postOnce(url, body, externalSignal);
         if (resp && !resp._nonjson) break;
       } catch (e) {
+        if (externalSignal && externalSignal.aborted) {
+          throw new ApiError('ABORTED', 'Request cancelled.');
+        }
         resp = null;
       }
-      if (attempt < APP.RETRIES) await sleep(700 * attempt);
+      if (attempt < APP.RETRIES) {
+        if (externalSignal && externalSignal.aborted) {
+          throw new ApiError('ABORTED', 'Request cancelled.');
+        }
+        await sleep(700 * attempt);
+      }
+    }
+    if (externalSignal && externalSignal.aborted) {
+      throw new ApiError('ABORTED', 'Request cancelled.');
     }
     if (!resp || resp._nonjson) {
       throw new ApiError('NETWORK', 'Cannot reach the server. Check your internet and try again.');

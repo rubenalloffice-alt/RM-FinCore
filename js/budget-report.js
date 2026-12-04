@@ -94,9 +94,10 @@ const BudgetReport = (function () {
     const body = $('r-budget-body');
     const sel = $('r-budget-select');
     try {
+      const hasStore = typeof AppStore !== 'undefined';
       const out = await Promise.all([
-        Api.call('listBudgets'),
-        Api.call('getCategoryLimits', { month: month }).catch(function () { return null; })
+        hasStore ? AppStore.getBudgets() : Api.call('listBudgets'),
+        (hasStore ? AppStore.getCategoryLimits(month) : Api.call('getCategoryLimits', { month: month })).catch(function () { return null; })
       ]);
       if (my !== seq) return;
       const list = out[0].budgets.filter(function (b) { return b.month === month; });
@@ -114,7 +115,7 @@ const BudgetReport = (function () {
         });
         sel.value = pick;
         sel.hidden = list.length < 2;
-        det = await Api.call('getBudget', { budgetId: pick });
+        det = hasStore ? await AppStore.getBudget(pick) : await Api.call('getBudget', { budgetId: pick });
         if (my !== seq) return;
         $('r-budget-title').textContent = 'Budget vs actual – ' + det.budget.name;
         const sum = make('div', 'bd-dash-sum');

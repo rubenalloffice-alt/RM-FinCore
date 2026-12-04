@@ -169,6 +169,16 @@
 .db-pay-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .db-pay-row .btn { width: auto; flex: 0 0 auto; min-height: 26px; padding: 2px 8px; }
 
+/* Topbar Refresh & Non-blocking Background Sync Indicator */
+.topbar-btn.refresh-btn {
+  width: 34px; height: 34px; min-height: 34px; padding: 0;
+  justify-content: center; flex: 0 0 auto;
+}
+.topbar-btn.refresh-btn svg { pointer-events: none; transition: transform 0.25s ease; }
+.topbar-btn.refresh-btn.is-syncing { border-color: var(--brand); color: var(--brand); }
+.topbar-btn.refresh-btn.is-syncing svg { animation: rm-spin 0.9s linear infinite; }
+@keyframes rm-spin { to { transform: rotate(360deg); } }
+
 /* report section */
 .r-budget-card { overflow-x: auto; }
 .bd-rep-table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.9rem; }

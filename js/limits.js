@@ -60,9 +60,8 @@ const CategoryLimits = (function () {
     const card = $('dash-limits-card');
     if (!card) return;
     const my = ++dashSeq;
-    try {
-      const res = await Api.call('getCategoryLimits', { month: month });
-      if (my !== dashSeq) return;
+    const apply = function (res) {
+      if (my !== dashSeq || !res || !Array.isArray(res.categories)) return;
       const rows = res.categories.filter(function (r) { return r.limit > 0; });
       const body = $('dash-limits-body');
       body.textContent = '';
@@ -78,6 +77,13 @@ const CategoryLimits = (function () {
         body.appendChild(row);
       });
       if (month === thisMonth()) pushBell(rows);
+    };
+    try {
+      const hasStore = typeof AppStore !== 'undefined';
+      const res = hasStore
+        ? await AppStore.getCategoryLimits(month, { onUpdate: apply })
+        : await Api.call('getCategoryLimits', { month: month });
+      apply(res);
     } catch (e) {
       /* the card stays as it was */
     }
@@ -99,11 +105,17 @@ const CategoryLimits = (function () {
   }
 
   /** Reloads the bell alerts for the current month (after login, saving, or changing a limit). */
-  async function refreshBell() {
+  async function refreshBell(force) {
     if (!Api.getToken() || !navigator.onLine) return;
     try {
-      const res = await Api.call('getCategoryLimits', { month: thisMonth() });
-      pushBell(res.categories.filter(function (r) { return r.limit > 0; }));
+      const hasStore = typeof AppStore !== 'undefined';
+      if (hasStore) await AppStore.waitBootstrap();
+      const res = hasStore
+        ? await AppStore.getCategoryLimits(thisMonth(), { force: !!force })
+        : await Api.call('getCategoryLimits', { month: thisMonth() });
+      if (res && Array.isArray(res.categories)) {
+        pushBell(res.categories.filter(function (r) { return r.limit > 0; }));
+      }
     } catch (e) { /* keep the old alerts */ }
   }
 
@@ -115,9 +127,13 @@ const CategoryLimits = (function () {
   async function checkAfterSave(payload) {
     if (!payload || payload.type !== 'Expense' || !payload.category || !navigator.onLine) return;
     try {
-      const res = await Api.call('getCategoryLimits', { month: payload.date.slice(0, 7) });
+      const hasStore = typeof AppStore !== 'undefined';
+      const m = payload.date.slice(0, 7);
+      const res = hasStore
+        ? await AppStore.getCategoryLimits(m, { force: true })
+        : await Api.call('getCategoryLimits', { month: m });
       const rows = res.categories.filter(function (r) { return r.limit > 0; });
-      if (payload.date.slice(0, 7) === thisMonth()) pushBell(rows);
+      if (m === thisMonth()) pushBell(rows);
       const mine = rows.filter(function (r) { return r.category === payload.category; })[0];
       if (!mine || (mine.level !== 'warn' && mine.level !== 'over')) return;
       const text = mine.level === 'over'
@@ -141,9 +157,10 @@ const CategoryLimits = (function () {
     note('Saving...');
     try {
       await Api.call('setCategoryLimit', { category: row.category, limit: value });
+      if (window.AppStore) AppStore.invalidate(['limits', 'settings']);
       note(value > 0 ? row.category + ': limit set to ' + taka(value) : row.category + ': limit removed', true);
-      await showSettings(true);
-      refreshBell();
+      await showSettings(true, true);
+      refreshBell(true);
       loadDash(thisMonth());
     } catch (e) {
       note(e.message);
@@ -161,14 +178,13 @@ const CategoryLimits = (function () {
   }
 
   /** Draws the settings editor: every Expense category with its limit field. */
-  async function showSettings(keepNote) {
+  async function showSettings(keepNote, force) {
     const box = $('set-limits-list');
     if (!box) return;
     const my = ++setSeq;
     if (!keepNote) note('');
-    try {
-      const res = await Api.call('getCategoryLimits', { month: thisMonth() });
-      if (my !== setSeq) return;
+    const renderRows = function (res) {
+      if (my !== setSeq || !res || !Array.isArray(res.categories)) return;
       box.textContent = '';
       res.categories.forEach(function (r) {
         const row = make('div', 'lim-row');
@@ -193,6 +209,13 @@ const CategoryLimits = (function () {
         row.appendChild(form);
         box.appendChild(row);
       });
+    };
+    try {
+      const hasStore = typeof AppStore !== 'undefined';
+      const res = hasStore
+        ? await AppStore.getCategoryLimits(thisMonth(), { force: !!force, onUpdate: renderRows })
+        : await Api.call('getCategoryLimits', { month: thisMonth() });
+      renderRows(res);
     } catch (e) {
       if (my === setSeq) { box.textContent = ''; note('Could not load the limits: ' + e.message); }
     }

@@ -357,11 +357,15 @@ const EntryForm = (function () {
     } catch (e) { /* ignore */ }
   }
 
-  /** Fetches open budget plan items for the G1 dropdown (fails silently when unsupported/offline). */
-  async function loadPlans() {
+  /** Fetches open budget plan items for the G1 dropdown (reuses AppStore when available). */
+  async function loadPlans(force) {
     if (!navigator.onLine || !Api.getToken()) { useCachedPlans(); return; }
     try {
-      const res = await Api.call('listBudgets');
+      const hasStore = typeof AppStore !== 'undefined';
+      if (hasStore) await AppStore.waitBootstrap();
+      const res = hasStore
+        ? await AppStore.getBudgets({ force: !!force })
+        : await Api.call('listBudgets');
       const all = Array.isArray(res && res.budgets) ? res.budgets.filter(function (b) { return !b.isDeleted; }) : [];
       if (!all.length) {
         planGroups = [];
@@ -377,7 +381,8 @@ const EntryForm = (function () {
       });
       const picked = all.slice(0, 3);
       const details = await Promise.all(picked.map(function (b) {
-        return Api.call('getBudget', { budgetId: b.budgetId }).catch(function () { return null; });
+        const p = hasStore ? AppStore.getBudget(b.budgetId, { force: !!force }) : Api.call('getBudget', { budgetId: b.budgetId });
+        return p.catch(function () { return null; });
       }));
       planGroups = details.filter(function (d) { return d && d.budget; }).map(function (d) {
         return { budgetId: d.budget.budgetId, name: d.budget.name, items: d.items || [] };
@@ -416,15 +421,17 @@ const EntryForm = (function () {
   }
 
   /** Fetches the lists and fills the dropdowns. Falls back to the remembered lists offline. */
-  async function fetchLists() {
+  async function fetchLists(force) {
     if (!navigator.onLine && useCachedLists()) return;
     try {
-      lists = await Api.call('getLists');
+      const hasStore = typeof AppStore !== 'undefined';
+      if (hasStore) await AppStore.waitBootstrap();
+      lists = hasStore ? await AppStore.getLists({ force: !!force }) : await Api.call('getLists');
       saveListsCache(lists);
       refreshCurrencies();
       refreshFeeCategories();
       refreshChoices();
-      loadPlans();
+      loadPlans(force);
       $('entry-msg').textContent = '';
     } catch (e) {
       if (e.code === 'NETWORK' && useCachedLists()) return;
@@ -436,9 +443,9 @@ const EntryForm = (function () {
   }
 
   /** Loads the dropdown lists; callers at the same moment share one request. */
-  function load() {
-    if (!loadPromise) {
-      loadPromise = fetchLists().then(function () { loadPromise = null; });
+  function load(force) {
+    if (!loadPromise || force) {
+      loadPromise = fetchLists(force).then(function () { loadPromise = null; });
     }
     return loadPromise;
   }
@@ -746,6 +753,7 @@ const EntryForm = (function () {
           return;
         }
         const upd = await Api.call('updateEntry', payload);
+        if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets', 'reminders']);
         if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
         if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
         if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
@@ -772,6 +780,7 @@ const EntryForm = (function () {
       if (feePayload) {
         feeRes = await Api.call('addEntry', feePayload);
       }
+      if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets', 'reminders']);
       if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
       if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
       if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();

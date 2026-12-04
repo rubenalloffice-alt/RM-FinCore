@@ -84,11 +84,23 @@ const NotificationsManager = (function () {
    */
   async function refreshPlans(force) {
     if (typeof Api === 'undefined' || !Api.getToken() || !navigator.onLine) return;
-    if (!force && Date.now() - plansLoadedAt < PLANS_TTL_MS) return;
+    if (!force && Date.now() - plansLoadedAt < PLANS_TTL_MS && planReminders.length > 0) return;
     plansLoadedAt = Date.now();
     try {
-      const res = await Api.call('getReminders');
-      planReminders = res.reminders || [];
+      const hasStore = typeof AppStore !== 'undefined';
+      if (hasStore && !force) await AppStore.waitBootstrap();
+      if (hasStore && force) AppStore.invalidate(['reminders']);
+      const res = hasStore
+        ? await AppStore.getReminders({
+            force: !!force,
+            onUpdate: function (fresh) {
+              planReminders = (fresh && fresh.reminders) || [];
+              render();
+              updateBadge();
+            }
+          })
+        : await Api.call('getReminders');
+      planReminders = (res && res.reminders) || [];
     } catch (e) {
       return;   // keep what we had; the next try will refresh it
     }
@@ -108,7 +120,7 @@ const NotificationsManager = (function () {
 
   /** Starts checking for plan reminders now and every 5 minutes while the app is open. */
   function startPlanPolling() {
-    refreshPlans(true);
+    refreshPlans(false);
     if (!plansTimer) plansTimer = setInterval(function () { refreshPlans(true); }, PLANS_POLL_MS);
   }
 

@@ -32,7 +32,8 @@ const Settings = (function () {
 
   /** Reloads the Add form lists so new or switched-off items show there. */
   async function refreshFormLists() {
-    try { await EntryForm.load(); } catch (e) { /* the Add form shows its own error */ }
+    if (window.AppStore) AppStore.invalidate(['settings', 'lists', 'limits', 'balances', 'entries']);
+    try { await EntryForm.load(true); } catch (e) { /* the Add form shows its own error */ }
   }
 
   /** Disables a button while a request runs. Returns a function that re-enables it. */
@@ -126,6 +127,7 @@ const Settings = (function () {
     note(msgId, '');
     try {
       await Api.call(action, { id: id, active: active });
+      if (window.AppStore) AppStore.invalidate(['settings', 'lists', 'limits', 'balances', 'entries']);
       await loadData();
       await refreshFormLists();
       Ui.toast(active ? 'Turned on.' : 'Turned off. Old entries are unchanged.');
@@ -200,6 +202,7 @@ const Settings = (function () {
     note('msg-backup', 'Making a backup copy... this can take a few seconds.', true);
     try {
       await Api.call('runBackup');
+      if (window.AppStore) AppStore.invalidate(['settings']);
       note('msg-backup', 'Backup created.', true);
       await loadBackups();
     } catch (e) {
@@ -274,33 +277,62 @@ const Settings = (function () {
     $('btn-rem-test').addEventListener('click', sendReminderTest);
   }
 
+  /** Applies bundled Settings data from AppStore (Phase 2 prefetch). */
+  function renderReminderStatus(s) {
+    const list = $('set-rem-status');
+    list.textContent = '';
+    if (!s) {
+      const li = document.createElement('li');
+      li.textContent = 'Could not read the reminder status.';
+      list.appendChild(li);
+      return;
+    }
+    const rows = [
+      [s.tokenSet, 'Bot token saved in Script Properties'],
+      [s.chatSet, 'Chat id saved in Script Properties'],
+      [s.appUrlSet, 'App address (APP_URL) saved, so reminder links work'],
+      [s.triggerInstalled, 'Hourly reminder job installed']
+    ];
+    rows.forEach(function (r) {
+      const li = document.createElement('li');
+      li.className = r[0] ? 'rem-ok' : 'rem-no';
+      li.textContent = (r[0] ? '\u2713 ' : '\u2717 ') + r[1];
+      list.appendChild(li);
+    });
+    const last = document.createElement('li');
+    last.className = 'muted small';
+    last.textContent = s.lastRun ? 'Last run: ' + s.lastRun : 'The job has not run yet.';
+    list.appendChild(last);
+  }
+
   /** Shows what is set up for Telegram reminders. */
   async function loadReminders() {
     const list = $('set-rem-status');
     list.textContent = '';
     try {
       const s = await Api.call('getReminderStatus');
-      const rows = [
-        [s.tokenSet, 'Bot token saved in Script Properties'],
-        [s.chatSet, 'Chat id saved in Script Properties'],
-        [s.appUrlSet, 'App address (APP_URL) saved, so reminder links work'],
-        [s.triggerInstalled, 'Hourly reminder job installed']
-      ];
-      rows.forEach(function (r) {
-        const li = document.createElement('li');
-        li.className = r[0] ? 'rem-ok' : 'rem-no';
-        li.textContent = (r[0] ? '\u2713 ' : '\u2717 ') + r[1];
-        list.appendChild(li);
-      });
-      const last = document.createElement('li');
-      last.className = 'muted small';
-      last.textContent = s.lastRun ? 'Last run: ' + s.lastRun : 'The job has not run yet.';
-      list.appendChild(last);
+      renderReminderStatus(s);
     } catch (e) {
-      const li = document.createElement('li');
-      li.textContent = 'Could not read the reminder status.';
-      list.appendChild(li);
+      renderReminderStatus(null);
     }
+  }
+
+  function applyBundle(bundle) {
+    if (!bundle) return;
+    if (bundle.about) {
+      $('about-text').textContent = 'Connected to ' + bundle.about.app + ' (' + bundle.about.environment +
+        '), base currency ' + bundle.about.baseCurrency + '.';
+    }
+    if (bundle.settingsData) {
+      data = bundle.settingsData;
+      renderAll();
+    }
+    if (bundle.reminderStatus !== undefined) renderReminderStatus(bundle.reminderStatus);
+    if (bundle.backups) {
+      if (bundle.backups.error) note('msg-backup', 'Could not load backups: ' + bundle.backups.error);
+      else renderBackups(bundle.backups.backups || []);
+    }
+    if (typeof CategoryLimits !== 'undefined') CategoryLimits.showSettings();
   }
 
   /** Sends one test message to Telegram. */
@@ -318,10 +350,26 @@ const Settings = (function () {
   }
 
   /** Called when the Settings tab opens. */
-  function show() {
+  async function show(force) {
     wire();
+    const my = seq;
+    const hasStore = typeof AppStore !== 'undefined';
+    if (hasStore && (AppStore.supportsBootstrap() || AppStore.has('settings'))) {
+      try {
+        const bundle = await AppStore.getSettingsBundle(AppStore.currentMonth(), {
+          force: force === true,
+          onUpdate: function (fresh) { if (my === seq && fresh) applyBundle(fresh); }
+        });
+        if (my !== seq) return;
+        if (bundle) {
+          applyBundle(bundle);
+          return;
+        }
+      } catch (e) { /* fall back to individual calls cleanly */ }
+    }
+    if (my !== seq) return;
     loadReminders();
-    if (typeof CategoryLimits !== 'undefined') CategoryLimits.showSettings();
+    if (typeof CategoryLimits !== 'undefined') CategoryLimits.showSettings(false, force === true);
     loadAbout();
     loadData();
     loadBackups();

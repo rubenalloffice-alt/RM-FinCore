@@ -6,7 +6,7 @@
  * It NEVER touches the server API (a different site, and POST).
  * Bump CACHE_NAME when the file list changes.
  */
-const CACHE_NAME = 'rm-fincore-v11';
+const CACHE_NAME = 'rm-fincore-v12';
 const NETWORK_TIMEOUT_MS = 4000;
 
 const SHELL = [
@@ -21,6 +21,7 @@ const SHELL = [
   'js/theme-init.js',
   'js/config.js',
   'js/api.js',
+  'js/store.js',
   'js/ui.js',
   'js/calc.js',
   'js/month-picker.js',

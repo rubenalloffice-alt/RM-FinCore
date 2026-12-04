@@ -297,11 +297,8 @@ const ReportsView = (function () {
     }
   }
 
-  const CACHE_TTL_MS = 180000;
-  const cache = {};
-
   function invalidateCache() {
-    Object.keys(cache).forEach(function (k) { delete cache[k]; });
+    if (window.AppStore) AppStore.invalidate(['reports', 'balances']);
   }
 
   function setLoadingState(loading) {
@@ -341,22 +338,40 @@ const ReportsView = (function () {
   /** Loads the report and balances for the current month. */
   async function load(force) {
     const my = ++seq;
+    updateMonthBar();
+    const hasStore = typeof AppStore !== 'undefined';
+    if (hasStore) await AppStore.waitBootstrap();
+    if (my !== seq) return;
 
-    const cached = cache[month];
-    if (!force && cached && (Date.now() - cached.time < CACHE_TTL_MS)) {
-      updateMonthBar();
-      renderAll(cached.report, cached.balances);
-      return;
-    }
+    const asOf = asOfFor(month);
+    const cached = hasStore && !force && AppStore.has('report', month);
+    if (!cached) setLoadingState(true);
 
-    setLoadingState(true);
     let report = null;
     let balances = null;
     let failure = null;
     try {
       const out = await Promise.all([
-        Api.call('getReport', { month: month }),
-        Api.call('getBalances', { asOf: asOfFor(month) }).catch(function () { return null; })
+        hasStore
+          ? AppStore.getReport(month, {
+              force: !!force,
+              onUpdate: function (freshRep) {
+                if (my !== seq) return;
+                renderAll(freshRep, balances);
+              }
+            })
+          : Api.call('getReport', { month: month }),
+        (hasStore
+          ? AppStore.getBalances(asOf, {
+              force: !!force,
+              onUpdate: function (freshBal) {
+                if (my !== seq) return;
+                balances = freshBal;
+                renderAll(report, freshBal);
+              }
+            })
+          : Api.call('getBalances', { asOf: asOf })
+        ).catch(function () { return null; })
       ]);
       report = out[0];
       balances = out[1];
@@ -371,11 +386,6 @@ const ReportsView = (function () {
       renderAll(null, null);
       return;
     }
-    cache[month] = {
-      report: report,
-      balances: balances,
-      time: Date.now()
-    };
     renderAll(report, balances);
   }
 
