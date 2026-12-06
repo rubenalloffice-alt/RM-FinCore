@@ -2,10 +2,16 @@
  * Shared in-memory SWR (Stale-While-Revalidate) Store & 2-Phase Preloader.
  *
  * Design & Privacy Guarantees:
- * - Lives strictly in JavaScript RAM (never persisted to localStorage or IndexedDB).
- * - Cleared completely on Lock / Log Out / Session-Expired via clear(), which also
- *   increments `epoch` and aborts any in-flight background requests so late replies
- *   can never leak back into memory.
+ * - AppStore itself lives strictly in JavaScript RAM (never persisted to localStorage
+ *   or IndexedDB) and clears completely on Lock / Log Out / Session-Expired via clear(),
+ *   which increments `epoch` and aborts any in-flight background requests so late replies
+ *   never leak back into memory.
+ * - Client-side persistence outside AppStore is limited to minimal non-amount dropdown
+ *   names in `localStorage` (`ft_lists`: category names/types, institution names, and
+ *   currency codes/names/lastRate only — retained across Lock, Log Out, and
+ *   session-expired for offline Guest Mode, and cleared along with `ft_last_budget`
+ *   ONLY by Settings.signOutAll on this device) plus pending offline entries in
+ *   IndexedDB `Queue` (`ft_queue`).
  * - Falls back automatically to individual GAS endpoints if talking to an older
  *   backend deployment that does not yet implement getBootstrap / getSettingsBundle.
  */
@@ -13,8 +19,18 @@ const AppStore = (function () {
 
   const TTL_MS = 120000;        // 2 minutes (matches server DataCache TTL)
   const ENTRY_PAGE_LIMIT = 500; // default page size prefetched for Entries tab
+  const SLICES = ['lists', 'settings', 'reports', 'balances', 'entries', 'budgets', 'debts', 'limits', 'reminders'];
+  const BOOT_SLICES = ['lists', 'reports', 'balances', 'entries', 'budgets', 'debts', 'limits', 'reminders'];
+
+  function emptyGen() {
+    const g = {};
+    SLICES.forEach(function (s) { g[s] = 0; });
+    return g;
+  }
 
   let epoch = 0;
+  let bootGen = 0;
+  let gen = emptyGen();
   let supportsBootstrap = 'unknown'; // 'unknown' | true | false
   let abortCtrl = null;
   let prefetchTimer = null;
@@ -22,6 +38,26 @@ const AppStore = (function () {
   let activeBoot = null;
   let inflight = {};
   let store = emptyState();
+
+  function sliceForSlot(slotKey) {
+    if (!slotKey) return null;
+    if (slotKey === 'lists') return 'lists';
+    if (slotKey.indexOf('settingsBundle:') === 0) return 'settings';
+    if (slotKey.indexOf('report:') === 0) return 'reports';
+    if (slotKey.indexOf('balances:') === 0) return 'balances';
+    if (slotKey.indexOf('entries:') === 0) return 'entries';
+    if (slotKey === 'budgets' || slotKey.indexOf('budget:') === 0) return 'budgets';
+    if (slotKey === 'debts') return 'debts';
+    if (slotKey.indexOf('limits:') === 0) return 'limits';
+    if (slotKey === 'reminders') return 'reminders';
+    return null;
+  }
+
+  function snapshotGen() {
+    const snap = {};
+    SLICES.forEach(function (s) { snap[s] = gen[s] || 0; });
+    return snap;
+  }
 
   function emptyState() {
     return {
@@ -88,24 +124,25 @@ const AppStore = (function () {
       Array.isArray(res.lists.categories) && Array.isArray(res.entries.entries));
   }
 
-  function seedBootstrap(res, month, asOf, limit) {
+  function seedBootstrap(res, month, asOf, limit, snap) {
     const ts = Date.now();
     const m = res.month || month;
     const d = res.asOf || asOf;
     const lim = limit || ENTRY_PAGE_LIMIT;
-    store.lists = { data: res.lists, ts: ts };
-    store.reports[m] = { data: res.report, ts: ts };
-    if (res.balances) store.balances[d] = { data: res.balances, ts: ts };
-    store.entries[entryKey({ month: m, limit: lim })] = { data: res.entries, ts: ts };
-    if (res.budgets) store.budgets = { data: res.budgets, ts: ts };
-    if (res.budgetDetails && typeof res.budgetDetails === 'object') {
+    const ok = function (s) { return !snap || gen[s] === snap[s]; };
+    if (ok('lists')) store.lists = { data: res.lists, ts: ts };
+    if (ok('reports')) store.reports[m] = { data: res.report, ts: ts };
+    if (res.balances && ok('balances')) store.balances[d] = { data: res.balances, ts: ts };
+    if (ok('entries')) store.entries[entryKey({ month: m, limit: lim })] = { data: res.entries, ts: ts };
+    if (res.budgets && ok('budgets')) store.budgets = { data: res.budgets, ts: ts };
+    if (res.budgetDetails && typeof res.budgetDetails === 'object' && ok('budgets')) {
       Object.keys(res.budgetDetails).forEach(function (id) {
         if (res.budgetDetails[id]) store.budgetDetails[id] = { data: res.budgetDetails[id], ts: ts };
       });
     }
-    if (res.debts) store.debts = { data: res.debts, ts: ts };
-    if (res.limits) store.limits[m] = { data: res.limits, ts: ts };
-    if (res.reminders) store.reminders = { data: res.reminders, ts: ts };
+    if (res.debts && ok('debts')) store.debts = { data: res.debts, ts: ts };
+    if (res.limits && ok('limits')) store.limits[m] = { data: res.limits, ts: ts };
+    if (res.reminders && ok('reminders')) store.reminders = { data: res.reminders, ts: ts };
   }
 
   /**
@@ -128,8 +165,11 @@ const AppStore = (function () {
     if (inflight[dedupeKey]) return inflight[dedupeKey];
 
     const myEpoch = epoch;
+    const myBootGen = bootGen;
+    const snap = snapshotGen();
     const sig = activeSignal();
-    const p = (async function () {
+    let p;
+    p = (async function () {
       beginSync();
       try {
         const res = await Api.call('getBootstrap', {
@@ -141,7 +181,8 @@ const AppStore = (function () {
           return { ok: false, fallback: true };
         }
         supportsBootstrap = true;
-        seedBootstrap(res, month, asOf, entryLimit);
+        if (myBootGen !== bootGen) return { ok: false, stale: true };
+        seedBootstrap(res, month, asOf, entryLimit, snap);
         return { ok: true, data: res };
       } catch (e) {
         if (e && (e.code === 'ABORTED' || myEpoch !== epoch)) return { ok: false, aborted: true };
@@ -153,7 +194,7 @@ const AppStore = (function () {
       } finally {
         endSync();
         if (activeBoot === p) activeBoot = null;
-        delete inflight[dedupeKey];
+        if (inflight[dedupeKey] === p) delete inflight[dedupeKey];
       }
     })();
     activeBoot = p;
@@ -207,12 +248,28 @@ const AppStore = (function () {
     const runFetch = function (isBackground) {
       if (inflight[slotKey]) return inflight[slotKey];
       const myEpoch = epoch;
+      const slice = sliceForSlot(slotKey);
+      const myGen = slice ? (gen[slice] || 0) : 0;
       const sig = activeSignal();
-      const p = (async function () {
+      let p;
+      p = (async function () {
         if (isBackground) beginSync();
         try {
           const val = await fetcher(sig);
           if (myEpoch !== epoch) return null;
+          if (slice && myGen !== (gen[slice] || 0)) {
+            if (isBackground) return null;
+            const retries = opts._retry || 0;
+            if (retries >= 2) throw new Error('Data changed while loading; try again.');
+            if (inflight[slotKey] === p) delete inflight[slotKey];
+            return resolve(
+              slotKey,
+              readEntry,
+              writeEntry,
+              fetcher,
+              Object.assign({}, opts, { force: true, _retry: retries + 1 })
+            );
+          }
           writeEntry({ data: val, ts: Date.now() });
           if (isBackground && typeof opts.onUpdate === 'function') {
             try { opts.onUpdate(val); } catch (cbErr) { /* ignore UI callback errors */ }
@@ -220,7 +277,7 @@ const AppStore = (function () {
           return val;
         } finally {
           if (isBackground) endSync();
-          delete inflight[slotKey];
+          if (inflight[slotKey] === p) delete inflight[slotKey];
         }
       })();
       inflight[slotKey] = p;
@@ -379,13 +436,15 @@ const AppStore = (function () {
       function () { return store.settingsBundle; },
       function (v) { store.settingsBundle = v; },
       async function (signal) {
+        const snapLimits = gen.limits;
+        const snapSettings = gen.settings;
         const res = await Api.call('getSettingsBundle', { month: m, force: !!opts.force }, { signal: signal });
-        if (myEpoch !== epoch) return null;
+        if (myEpoch !== epoch || snapSettings !== gen.settings) return null;
         if (!res || !res.settingsData || !res.about) {
           supportsBootstrap = false;
           return null;
         }
-        if (res.limits) store.limits[m] = { data: res.limits, ts: Date.now() };
+        if (res.limits && gen.limits === snapLimits) store.limits[m] = { data: res.limits, ts: Date.now() };
         return res;
       },
       opts
@@ -427,27 +486,52 @@ const AppStore = (function () {
     }, 650);
   }
 
-  /** Invalidates specified slices (or everything when 'all' is passed). */
+  /**
+   * Invalidates cached slices, bumps per-slice generations, and drops superseded
+   * in-flight slot promises so late responses cannot overwrite newer state.
+   */
   function invalidate(scopes) {
     const list = Array.isArray(scopes) ? scopes : (scopes ? [scopes] : ['all']);
     const all = list.indexOf('all') !== -1;
-    if (all || list.indexOf('lists') !== -1) store.lists = null;
-    if (all || list.indexOf('settings') !== -1) store.settingsBundle = null;
-    if (all || list.indexOf('reports') !== -1) store.reports = {};
-    if (all || list.indexOf('balances') !== -1) store.balances = {};
-    if (all || list.indexOf('entries') !== -1) store.entries = {};
+    const hit = {};
+    const mark = function (name) {
+      hit[name] = true;
+      gen[name] = (gen[name] || 0) + 1;
+    };
+    if (all || list.indexOf('lists') !== -1) { mark('lists'); store.lists = null; }
+    if (all || list.indexOf('settings') !== -1) { mark('settings'); store.settingsBundle = null; }
+    if (all || list.indexOf('reports') !== -1) { mark('reports'); store.reports = {}; }
+    if (all || list.indexOf('balances') !== -1) { mark('balances'); store.balances = {}; }
+    if (all || list.indexOf('entries') !== -1) { mark('entries'); store.entries = {}; }
     if (all || list.indexOf('budgets') !== -1) {
+      mark('budgets');
       store.budgets = null;
       store.budgetDetails = {};
     }
-    if (all || list.indexOf('debts') !== -1) store.debts = null;
-    if (all || list.indexOf('limits') !== -1) store.limits = {};
-    if (all || list.indexOf('reminders') !== -1) store.reminders = null;
+    if (all || list.indexOf('debts') !== -1) { mark('debts'); store.debts = null; }
+    if (all || list.indexOf('limits') !== -1) { mark('limits'); store.limits = {}; }
+    if (all || list.indexOf('reminders') !== -1) { mark('reminders'); store.reminders = null; }
+
+    const touchesBoot = all || BOOT_SLICES.some(function (s) { return !!hit[s]; });
+    if (touchesBoot) {
+      bootGen++;
+      activeBoot = null;
+    }
+    Object.keys(inflight).forEach(function (k) {
+      if (touchesBoot && k.indexOf('boot:') === 0) {
+        delete inflight[k];
+        return;
+      }
+      const sl = sliceForSlot(k);
+      if (sl && hit[sl]) delete inflight[k];
+    });
   }
 
   /** Force-clears memory and cancels any in-flight work (called on lock / logout). */
   function clear() {
     epoch++;
+    bootGen++;
+    gen = emptyGen();
     if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = null; }
     if (abortCtrl) {
       try { abortCtrl.abort(); } catch (e) { /* ignore */ }

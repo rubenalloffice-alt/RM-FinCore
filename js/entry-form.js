@@ -16,8 +16,7 @@ const EntryForm = (function () {
   const $ = function (id) { return document.getElementById(id); };
   const SAVINGS = ['Deposit', 'Withdrawal'];
   const FIELDS = ['date', 'amount', 'currency', 'rate', 'category', 'institution', 'planId', 'fee', 'feeCategory', 'details'];
-  const LISTS_KEY = 'ft_lists';   // localStorage: last lists from the server (not secret)
-  const PLANS_KEY = 'ft_plan_choices';
+  const LISTS_KEY = 'ft_lists';   // localStorage: minimal names/types/codes/lastRate only (never amounts/plans)
 
   let lists = null;       // { categories, institutions, currencies } from the server
   let planGroups = [];    // [{ budgetId, name, items }] for G1 dropdown
@@ -29,6 +28,7 @@ const EntryForm = (function () {
   let saving = false;     // blocks double taps
   let inited = false;     // init() runs only once
   let loadPromise = null; // shares one in-flight load between callers
+  let loadSeq = 0;        // monotonic counter preventing stale list overwrites
   let amountCalc = null;  // Calc controller on #f-amount
   let feeCalc = null;     // Calc controller on #f-fee
 
@@ -106,6 +106,25 @@ const EntryForm = (function () {
     return 'Save entry';
   }
 
+  function isOfflinePlanRestricted() {
+    return !navigator.onLine || !Api.getToken();
+  }
+
+  function refreshPlanVisibility() {
+    const offlineRestricted = isOfflinePlanRestricted();
+    const wrap = $('field-plan');
+    const sel = $('f-plan');
+    const offlineMsg = $('plan-offline-msg');
+    if (offlineRestricted) {
+      if (wrap) wrap.hidden = true;
+      if (sel) sel.hidden = true;
+      if (offlineMsg) offlineMsg.hidden = mode !== 'add';
+    } else {
+      if (sel) sel.hidden = false;
+      if (offlineMsg) offlineMsg.hidden = true;
+    }
+  }
+
   /** Updates the title, the save button and the cancel button for the mode. */
   function applyMode() {
     if (mode === 'edit') {
@@ -126,6 +145,7 @@ const EntryForm = (function () {
     const feeGroup = $('field-fee-group');
     if (feeGroup) feeGroup.hidden = mode !== 'add';
     $('btn-save').textContent = saveLabel();
+    refreshPlanVisibility();
   }
 
   /** Picks default Expense category for G2 Charge / Fee. */
@@ -169,6 +189,16 @@ const EntryForm = (function () {
     const wrap = $('field-plan');
     const sel = $('f-plan');
     if (!wrap || !sel) return;
+    if (isOfflinePlanRestricted()) {
+      if (mode !== 'edit' && mode !== 'edit-offline') {
+        planId = '';
+        planTitle = '';
+        showPlanBanner();
+      }
+      sel.textContent = '';
+      refreshPlanVisibility();
+      return;
+    }
     sel.textContent = '';
     const noneOpt = document.createElement('option');
     noneOpt.value = '';
@@ -206,6 +236,7 @@ const EntryForm = (function () {
       count++;
     }
     sel.value = planId || '';
+    refreshPlanVisibility();
     wrap.hidden = count === 0;
   }
 
@@ -343,23 +374,13 @@ const EntryForm = (function () {
     $('entry-msg').textContent = 'Check the amount, then save. This entry will be linked to the plan.';
   }
 
-  function savePlansCache(groups) {
-    try { localStorage.setItem(PLANS_KEY, JSON.stringify(groups)); } catch (e) { /* storage blocked */ }
-  }
-
-  function useCachedPlans() {
-    try {
-      const v = JSON.parse(localStorage.getItem(PLANS_KEY) || 'null');
-      if (Array.isArray(v)) {
-        planGroups = v;
-        refreshPlanChoices();
-      }
-    } catch (e) { /* ignore */ }
-  }
-
   /** Fetches open budget plan items for the G1 dropdown (reuses AppStore when available). */
   async function loadPlans(force) {
-    if (!navigator.onLine || !Api.getToken()) { useCachedPlans(); return; }
+    if (isOfflinePlanRestricted()) {
+      planGroups = [];
+      refreshPlanChoices();
+      return;
+    }
     try {
       const hasStore = typeof AppStore !== 'undefined';
       if (hasStore) await AppStore.waitBootstrap();
@@ -369,7 +390,6 @@ const EntryForm = (function () {
       const all = Array.isArray(res && res.budgets) ? res.budgets.filter(function (b) { return !b.isDeleted; }) : [];
       if (!all.length) {
         planGroups = [];
-        savePlansCache(planGroups);
         refreshPlanChoices();
         return;
       }
@@ -384,19 +404,43 @@ const EntryForm = (function () {
         const p = hasStore ? AppStore.getBudget(b.budgetId, { force: !!force }) : Api.call('getBudget', { budgetId: b.budgetId });
         return p.catch(function () { return null; });
       }));
-      planGroups = details.filter(function (d) { return d && d.budget; }).map(function (d) {
-        return { budgetId: d.budget.budgetId, name: d.budget.name, items: d.items || [] };
-      });
-      savePlansCache(planGroups);
+      if (isOfflinePlanRestricted()) {
+        planGroups = [];
+      } else {
+        planGroups = details.filter(function (d) { return d && d.budget; }).map(function (d) {
+          return { budgetId: d.budget.budgetId, name: d.budget.name, items: d.items || [] };
+        });
+      }
       refreshPlanChoices();
     } catch (e) {
-      useCachedPlans();
+      planGroups = [];
+      refreshPlanChoices();
     }
   }
 
-  /** Remembers the lists on the phone so they are available offline. */
+  /** Projects lists to minimal non-sensitive dropdown names/types/codes/lastRate only. */
+  function projectLists(value) {
+    if (!value || typeof value !== 'object') return null;
+    return {
+      categories: Array.isArray(value.categories)
+        ? value.categories.map(function (c) { return { name: c.name, type: c.type }; })
+        : [],
+      institutions: Array.isArray(value.institutions)
+        ? value.institutions.map(function (i) { return { name: i.name }; })
+        : [],
+      currencies: Array.isArray(value.currencies)
+        ? value.currencies.map(function (u) {
+          return { code: u.code, name: u.name, lastRate: u.lastRate };
+        })
+        : []
+    };
+  }
+
+  /** Remembers minimal dropdown lists on the phone so offline Guest Mode keeps working. */
   function saveListsCache(value) {
-    try { localStorage.setItem(LISTS_KEY, JSON.stringify(value)); } catch (e) { /* storage blocked */ }
+    const minimal = projectLists(value);
+    if (!minimal) return;
+    try { localStorage.setItem(LISTS_KEY, JSON.stringify(minimal)); } catch (e) { /* storage blocked */ }
   }
 
   /** Reads the remembered lists (or null). */
@@ -411,22 +455,25 @@ const EntryForm = (function () {
   function useCachedLists() {
     const cached = readListsCache();
     if (!cached) return false;
-    lists = cached;
+    lists = projectLists(cached);
+    planGroups = [];
     refreshCurrencies();
     refreshFeeCategories();
-    useCachedPlans();
     refreshChoices();
     $('entry-msg').textContent = '';
     return true;
   }
 
   /** Fetches the lists and fills the dropdowns. Falls back to the remembered lists offline. */
-  async function fetchLists(force) {
+  async function fetchLists(force, seq) {
     if (!navigator.onLine && useCachedLists()) return;
     try {
       const hasStore = typeof AppStore !== 'undefined';
       if (hasStore) await AppStore.waitBootstrap();
-      lists = hasStore ? await AppStore.getLists({ force: !!force }) : await Api.call('getLists');
+      if (seq !== loadSeq) return;
+      const next = hasStore ? await AppStore.getLists({ force: !!force }) : await Api.call('getLists');
+      if (seq !== loadSeq) return;
+      lists = next;
       saveListsCache(lists);
       refreshCurrencies();
       refreshFeeCategories();
@@ -434,6 +481,7 @@ const EntryForm = (function () {
       loadPlans(force);
       $('entry-msg').textContent = '';
     } catch (e) {
+      if (seq !== loadSeq) return;
       if (e.code === 'NETWORK' && useCachedLists()) return;
       lists = null;
       $('entry-msg').textContent = !navigator.onLine
@@ -442,12 +490,25 @@ const EntryForm = (function () {
     }
   }
 
-  /** Loads the dropdown lists; callers at the same moment share one request. */
+  /** Loads the dropdown lists; newer forced calls supersede stale in-flight requests. */
   function load(force) {
     if (!loadPromise || force) {
-      loadPromise = fetchLists(force).then(function () { loadPromise = null; });
+      const mySeq = ++loadSeq;
+      const req = fetchLists(force, mySeq).finally(function () {
+        if (loadPromise === req) loadPromise = null;
+      });
+      loadPromise = req;
     }
     return loadPromise;
+  }
+
+  /** Clears local cached lists on explicit Sign Out Everywhere on this device. */
+  function clearLocalCache() {
+    try { localStorage.removeItem(LISTS_KEY); } catch (e) { /* storage blocked */ }
+    try { localStorage.removeItem('ft_plan_choices'); } catch (e) { /* storage blocked */ }
+    lists = null;
+    planGroups = [];
+    refreshPlanChoices();
   }
 
   /** Returns the loaded lists (or null). Used by the Entries screen. */
@@ -575,7 +636,8 @@ const EntryForm = (function () {
   function onShow() {
     const dateEl = $('f-date');
     if (dateEl) dateEl.max = todayLocal();
-    if (lists && !planGroups.length) loadPlans();
+    refreshPlanVisibility();
+    if (lists && !planGroups.length && !isOfflinePlanRestricted()) loadPlans();
   }
 
   /** Leaves edit mode and returns the form to a clean "add" state. */
@@ -849,6 +911,7 @@ const EntryForm = (function () {
   function init() {
     if (inited) return;
     inited = true;
+    try { localStorage.removeItem('ft_plan_choices'); } catch (e) { /* storage blocked */ }
     entryId = newId();
     $('f-date').value = todayLocal();
     $('f-date').max = todayLocal();
@@ -882,6 +945,15 @@ const EntryForm = (function () {
     if (rm) rm.addEventListener('click', clearPlan);
     window.addEventListener('focus', onShow);
     window.addEventListener('plans-changed', loadPlans);
+    window.addEventListener('online', function () {
+      refreshPlanChoices();
+      applyMode();
+      if (!$('shell').hidden && lists) loadPlans();
+    });
+    window.addEventListener('offline', function () {
+      refreshPlanChoices();
+      applyMode();
+    });
     applyMode();
     watchShell();
   }
@@ -903,6 +975,7 @@ const EntryForm = (function () {
     load: load,
     onShow: onShow,
     clear: clear,
+    clearLocalCache: clearLocalCache,
     getLists: getLists,
     startEdit: startEdit,
     prefillFromPlan: prefillFromPlan,

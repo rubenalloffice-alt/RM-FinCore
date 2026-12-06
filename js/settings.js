@@ -127,6 +127,7 @@ const Settings = (function () {
     note(msgId, '');
     try {
       await Api.call(action, { id: id, active: active });
+      seq++;
       if (window.AppStore) AppStore.invalidate(['settings', 'lists', 'limits', 'balances', 'entries']);
       await loadData();
       await refreshFormLists();
@@ -148,6 +149,8 @@ const Settings = (function () {
     note(msgId, '');
     try {
       await Api.call(action, payloadFn());
+      seq++;
+      if (window.AppStore) AppStore.invalidate(['settings', 'lists', 'limits', 'balances', 'entries']);
       resetFn();
       await loadData();
       await refreshFormLists();
@@ -221,6 +224,9 @@ const Settings = (function () {
     note('msg-security', '');
     try {
       await Api.call('signOutAll');
+      if (window.EntryForm && EntryForm.clearLocalCache) EntryForm.clearLocalCache();
+      if (window.BudgetView && BudgetView.clearLocalCache) BudgetView.clearLocalCache();
+      else { try { localStorage.removeItem('ft_last_budget'); } catch (ignoreErr) { /* storage blocked */ } }
       Api.setToken('');
       window.dispatchEvent(new CustomEvent('session-expired'));
     } catch (e) {

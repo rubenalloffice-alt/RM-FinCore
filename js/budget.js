@@ -63,7 +63,8 @@ const BudgetView = (function () {
 
   /** "2026-12" -> "December 2026". */
   function monthName(m) {
-    return MONTHS[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4);
+    if (!m || m.length < 7) return '';
+    return (MONTHS[Number(m.slice(5, 7)) - 1] || '') + ' ' + m.slice(0, 4);
   }
 
   /** Adds months to a yyyy-mm-dd date; a short month gets its last day (Jan 31 + 1 = Feb 28). */
@@ -112,6 +113,11 @@ const BudgetView = (function () {
       if (id) localStorage.setItem(LAST_BUDGET_KEY, id);
       else localStorage.removeItem(LAST_BUDGET_KEY);
     } catch (e) { /* storage blocked */ }
+  }
+
+  /** Clears remembered open budget id (called only on Sign Out Everywhere on this device). */
+  function clearLocalCache() {
+    try { localStorage.removeItem(LAST_BUDGET_KEY); } catch (e) { /* storage blocked */ }
   }
 
   /** Picks the active budget: current -> last selected in localStorage -> current month -> first. */
@@ -401,23 +407,65 @@ const BudgetView = (function () {
     const src = detail.budget;
     const baseMonth = src.month || todayLocal().slice(0, 7);
     const nextMonth = addMonths(baseMonth + '-01', 1).slice(0, 7);
+    const existingForMonth = function (m) {
+      if (!m) return [];
+      return budgets.filter(function (b) { return !b.isDeleted && b.month === m; });
+    };
     openForm({
       title: 'Copy "' + src.name + '" to another month',
       submit: 'Copy plan items',
-      note: 'Plan items are copied with their dates moved to the new month and start fresh (nothing paid). Repeating loan plans are not copied: they already have their own item in every month. If that month already has a budget, the items are added to it.',
-      values: { month: nextMonth, name: '', copyLimit: src.totalLimit > 0 },
-      fields: function () {
+      note: 'Plan items are copied with their dates moved to the new month and start fresh (nothing paid). Repeating loan plans are not copied: they already have their own item in every month. If the target month already has budgets, choose an existing budget or create a new one.',
+      values: { month: nextMonth, targetBudgetId: '', name: '', copyLimit: src.totalLimit > 0 },
+      fields: function (v) {
+        const pickedMonth = v.month || nextMonth;
+        const labelMonth = monthName(pickedMonth);
+        const existing = existingForMonth(v.month);
         const f = [
-          { key: 'month', label: 'Copy into month', type: 'month' },
-          { key: 'name', label: 'New budget name (optional)', type: 'text', hint: 'Leave empty to use the month name, for example "' + monthName(nextMonth) + '".' }
+          { key: 'month', label: 'Copy into month', type: 'month', rerender: true }
         ];
+        if (existing.length > 0) {
+          const opts = [{ value: '', label: 'Choose a budget or create new' }]
+            .concat(existing.map(function (b) { return { value: b.budgetId, label: 'Add to existing: ' + b.name }; }))
+            .concat([{ value: '__new__', label: 'Create a new budget' }]);
+          f.push({ key: 'targetBudgetId', label: 'Target budget in ' + labelMonth, type: 'select', rerender: true, options: opts });
+          if (v.targetBudgetId === '__new__') {
+            f.push({ key: 'name', label: 'New budget name', type: 'text', hint: 'Enter a unique name for the new budget in ' + labelMonth + '.' });
+          }
+        } else {
+          f.push({ key: 'name', label: 'New budget name (optional)', type: 'text', hint: 'Leave empty to use "' + labelMonth + '".' });
+        }
         if (src.totalLimit > 0) f.push({ key: 'copyLimit', label: 'Also copy the total limit (' + taka(src.totalLimit) + ')', type: 'checkbox' });
         return f;
       },
       run: async function (v) {
         if (!v.month) { const e = new Error('Choose a month.'); e.details = { field: 'month' }; throw e; }
+        if (src.month && v.month === src.month) {
+          const e = new Error('Cannot copy a budget into its own month. Choose another month.');
+          e.details = { field: 'month' };
+          throw e;
+        }
+        const existing = existingForMonth(v.month);
         const body = { sourceBudgetId: src.budgetId, budgetId: newId('b'), month: v.month, copyLimit: v.copyLimit === true };
-        if (String(v.name).trim() !== '') body.name = v.name;
+        const cleanName = String(v.name || '').trim();
+        if (existing.length > 0) {
+          if (!v.targetBudgetId) {
+            const e = new Error('Choose an existing budget or "Create a new budget".');
+            e.details = { field: 'targetBudgetId' };
+            throw e;
+          }
+          if (v.targetBudgetId === '__new__') {
+            if (!cleanName) {
+              const e = new Error('Enter a name for the new budget.');
+              e.details = { field: 'name' };
+              throw e;
+            }
+            body.name = cleanName;
+          } else {
+            body.targetBudgetId = v.targetBudgetId;
+          }
+        } else if (cleanName !== '') {
+          body.name = cleanName;
+        }
         const res = await Api.call('copyBudget', body);
         dropCaches();
         currentId = res.budget.budgetId;
@@ -973,6 +1021,7 @@ const BudgetView = (function () {
 
   const api = {
     init: init, show: show, clear: clear,
+    clearLocalCache: clearLocalCache,
     loadDashCard: loadDashCard,
     openPlanLink: openPlanLink,
     summaryInto: renderSummary,
