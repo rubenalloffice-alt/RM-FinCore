@@ -5,7 +5,7 @@
 const DashboardView = (function () {
   const $ = function (id) { return document.getElementById(id); };
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const SAVINGS = ['Deposit', 'Withdrawal'];
+  const NO_CAT_TYPES = ['Add Money', 'Deposit', 'Withdrawal'];
   const PRIVACY_TIMEOUT_SEC = 40;
   const MASKED_RATE = '\u2022\u2022%';
   const MASKED_AMOUNT = '\u09F3 \u2022\u2022\u2022\u2022\u2022\u2022';
@@ -277,8 +277,8 @@ const DashboardView = (function () {
     }
 
     entries.forEach(function (e) {
-      const isSavings = SAVINGS.indexOf(e.type) !== -1;
-      const plus = e.type === 'Income' || e.type === 'Deposit';
+      const isNoCat = NO_CAT_TYPES.indexOf(e.type) !== -1;
+      const plus = e.type === 'Income' || e.type === 'Deposit' || e.type === 'Add Money';
 
       const row = make('div', 'dash-recent-row');
       row.dataset.type = e.type;
@@ -289,7 +289,7 @@ const DashboardView = (function () {
       left.appendChild(badge);
 
       const info = make('div', 'dash-recent-info');
-      info.appendChild(make('div', 'dash-recent-title', (isSavings ? e.institution : e.category) || 'Transaction'));
+      info.appendChild(make('div', 'dash-recent-title', (isNoCat ? e.institution : e.category) || 'Transaction'));
       info.appendChild(make('div', 'dash-recent-sub', e.type + ' \u00B7 ' + e.date + (e.details ? ' \u00B7 ' + e.details : '')));
       left.appendChild(info);
       row.appendChild(left);
@@ -306,7 +306,7 @@ const DashboardView = (function () {
     const box = $('dash-savings-list');
     box.textContent = '';
     if (!balances || !balances.institutions || !balances.institutions.length) {
-      box.appendChild(make('p', 'muted small', 'No savings institutions recorded.'));
+      box.appendChild(make('p', 'muted small', 'No accounts recorded.'));
       return;
     }
 
@@ -315,12 +315,25 @@ const DashboardView = (function () {
       movement.forEach(function (m) { moveMap[m.institution] = m; });
     }
 
-    balances.institutions.slice(0, 5).forEach(function (b) {
-      const row = make('div', 'list-row');
+    balances.institutions.forEach(function (b) {
+      if (b.active === false && Math.abs(b.balance) <= 0.005) return;
+      const row = make('div', 'list-row' + (b.active === false ? ' is-off' : ''));
       const main = make('div', 'list-main');
-      main.appendChild(make('div', 'list-title', b.institution));
-      const m = moveMap[b.institution];
-      const subText = m ? 'This month: +' + taka(m.deposits) + ' / -' + taka(m.withdrawals) : 'No movement this month';
+      const title = make('div', 'list-title', b.institution);
+      if (b.active === false) title.appendChild(make('span', 'chip-off', 'Inactive'));
+      main.appendChild(title);
+
+      let subText;
+      if (typeof b.addMoney === 'number') {
+        const prefix = b.type ? b.type + ' \u00B7 ' : '';
+        const hasTx = b.addMoney > 0 || b.income > 0 || b.expense > 0;
+        subText = prefix + (hasTx
+          ? 'In +' + taka(b.addMoney + b.income) + ' / Out \u2212' + taka(b.expense)
+          : 'No transactions yet');
+      } else {
+        const m = moveMap[b.institution];
+        subText = m ? 'This month: +' + taka(m.deposits) + ' / -' + taka(m.withdrawals) : 'No movement this month';
+      }
       main.appendChild(make('div', 'list-sub', subText));
       row.appendChild(main);
 
@@ -333,7 +346,7 @@ const DashboardView = (function () {
 
     if (typeof balances.totalBalance === 'number') {
       const total = make('div', 'total-line');
-      total.appendChild(make('span', '', 'Total savings'));
+      total.appendChild(make('span', '', 'Total balance'));
       total.appendChild(make('span', balances.totalBalance < 0 ? 'neg' : '', taka(balances.totalBalance)));
       box.appendChild(total);
     }

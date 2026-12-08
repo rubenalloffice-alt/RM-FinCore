@@ -470,8 +470,27 @@ textarea {
 /* ---------- 6. Entry Form (Add / Edit) ---------- */
 #form-entry[data-type="Income"]     { --accent: var(--ok); }
 #form-entry[data-type="Expense"]    { --accent: var(--danger); }
+#form-entry[data-type="Add Money"]  { --accent: var(--brand); }
 #form-entry[data-type="Deposit"]    { --accent: var(--brand); }
 #form-entry[data-type="Withdrawal"] { --accent: var(--warn); }
+
+.field-hint {
+  margin: 8px 0 14px;
+  font-size: 0.84rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.seg-legacy {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px dashed var(--line);
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--muted);
+}
 
 .form-head {
   display: flex;
@@ -488,7 +507,7 @@ textarea {
 /* Modern Segmented Control */
 .seg {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   background: var(--bg);
   border: 1px solid var(--line);
@@ -904,6 +923,7 @@ textarea {
 
 .entry[data-type="Income"]     { --accent: var(--ok); }
 .entry[data-type="Expense"]    { --accent: var(--danger); }
+.entry[data-type="Add Money"]  { --accent: var(--brand); }
 .entry[data-type="Deposit"]    { --accent: var(--brand); }
 .entry[data-type="Withdrawal"] { --accent: var(--warn); }
 
@@ -2867,6 +2887,7 @@ body {
   font-weight: 800; font-size: 1.05rem;
 }
 .dash-recent-row[data-type="Income"] .dash-recent-ico,
+.dash-recent-row[data-type="Add Money"] .dash-recent-ico,
 .dash-recent-row[data-type="Deposit"] .dash-recent-ico { background: var(--ok-bg); color: var(--ok); }
 .dash-recent-row[data-type="Expense"] .dash-recent-ico,
 .dash-recent-row[data-type="Withdrawal"] .dash-recent-ico { background: var(--danger-bg); color: var(--danger); }

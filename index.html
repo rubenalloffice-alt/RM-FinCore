@@ -362,7 +362,7 @@
           </div>
         </div>
 
-        <!-- Bottom 2-Column Section (Recent Transactions + Institutions Balances) -->
+        <!-- Bottom 2-Column Section (Recent Transactions + Account Balances) -->
         <div class="dash-grid-2">
           <div class="card dash-recent-card">
             <div class="dash-card-head">
@@ -374,7 +374,7 @@
 
           <div class="card dash-savings-card">
             <div class="dash-card-head">
-              <h3>Savings &amp; Institutions</h3>
+              <h3>Accounts &amp; Balances</h3>
               <span class="muted small">Current balances</span>
             </div>
             <div id="dash-savings-list" class="dash-savings-list"></div>
@@ -413,9 +413,10 @@
           <div id="seg-type" class="seg" role="group" aria-label="Entry type">
             <button type="button" class="seg-btn" data-type="Income">Income</button>
             <button type="button" class="seg-btn active" data-type="Expense">Expense</button>
-            <button type="button" class="seg-btn" data-type="Deposit">Deposit</button>
-            <button type="button" class="seg-btn" data-type="Withdrawal">Withdrawal</button>
+            <button type="button" class="seg-btn" data-type="Add Money">Add Money</button>
           </div>
+          <p id="seg-legacy" class="seg-legacy" hidden></p>
+          <p id="add-money-hint" class="field-hint" hidden>For starting balances and corrections. Salary and other income: use Income.</p>
 
           <div class="grid2">
             <div class="field">
@@ -451,7 +452,7 @@
           </div>
 
           <div class="field" id="field-institution">
-            <label for="f-institution" id="lbl-institution">Institution (optional)</label>
+            <label for="f-institution" id="lbl-institution">Account</label>
             <select id="f-institution"></select>
             <p class="ferr" data-for="institution"></p>
           </div>
@@ -478,7 +479,7 @@
 
           <div class="field">
             <label for="f-details">Details</label>
-            <textarea id="f-details" rows="4" maxlength="5000" placeholder="Where, why, who... (বাংলায়ও লেখা যাবে)"></textarea>
+            <textarea id="f-details" rows="4" maxlength="5000" placeholder="Where, why, who..."></textarea>
             <p class="ferr" data-for="details"></p>
           </div>
 
@@ -562,13 +563,14 @@
                 <option value="">All types</option>
                 <option value="Income">Income</option>
                 <option value="Expense">Expense</option>
+                <option value="Add Money">Add Money</option>
                 <option value="Deposit">Deposit</option>
                 <option value="Withdrawal">Withdrawal</option>
               </select>
             </div>
             <div class="field">
               <label for="q-search">Search</label>
-              <input id="q-search" type="search" maxlength="100" placeholder="Details, category, institution...">
+              <input id="q-search" type="search" maxlength="100" placeholder="Details, category, account...">
             </div>
           </div>
           <details class="more">
@@ -579,7 +581,7 @@
                 <select id="q-category"><option value="">All</option></select>
               </div>
               <div class="field">
-                <label for="q-institution">Institution</label>
+                <label for="q-institution">Account</label>
                 <select id="q-institution"><option value="">All</option></select>
               </div>
             </div>
@@ -629,7 +631,7 @@
 
         <div class="cols2">
           <div class="card"><h3>Biggest expenses</h3><div id="r-top"></div></div>
-          <div class="card"><h3>Savings</h3><div id="r-savings"></div></div>
+          <div class="card"><h3>Accounts</h3><div id="r-savings"></div></div>
         </div>
 
         <div id="r-budget-card" class="card r-budget-card">
@@ -688,19 +690,19 @@
         </div>
 
         <div class="card">
-          <h3>Institutions</h3>
-          <p class="muted small">Places where your savings are kept (used by Deposit and Withdrawal).</p>
+          <h3>Accounts</h3>
+          <p class="muted small">Accounts where your money is held. Type is chosen on creation and never changes; you can rename or turn an account off anytime.</p>
           <div id="set-ins-list"></div>
           <form id="form-ins" class="inline-form" autocomplete="off">
             <div class="field">
-              <label for="set-ins-name">New institution</label>
-              <input id="set-ins-name" type="text" maxlength="40" placeholder="e.g. City Bank DPS" required>
+              <label for="set-ins-name">New account</label>
+              <input id="set-ins-name" type="text" maxlength="40" placeholder="e.g. Nagad or BRAC Bank" required>
             </div>
             <div class="field">
-              <label for="set-ins-type">Kind</label>
+              <label for="set-ins-type">Type</label>
               <select id="set-ins-type"></select>
             </div>
-            <button class="btn primary" type="submit">Add Institution</button>
+            <button class="btn primary" type="submit">Add Account</button>
           </form>
           <p id="msg-ins" class="msg" role="alert"></p>
         </div>

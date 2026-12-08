@@ -7,7 +7,7 @@
  *   which increments `epoch` and aborts any in-flight background requests so late replies
  *   never leak back into memory.
  * - Client-side persistence outside AppStore is limited to minimal non-amount dropdown
- *   names in `localStorage` (`ft_lists`: category names/types, institution names, and
+ *   names in `localStorage` (`ft_lists`: category names/types, account names/types, and
  *   currency codes/names/lastRate only — retained across Lock, Log Out, and
  *   session-expired for offline Guest Mode, and cleared along with `ft_last_budget`
  *   ONLY by Settings.signOutAll on this device) plus pending offline entries in

@@ -113,9 +113,9 @@ const ExcelTools = (function () {
       const help = [
         ['How to fill the Entries sheet'],
         ['Date', 'yyyy-mm-dd, for example 2026-11-17 (not in the future)'],
-        ['Type', 'Income, Expense, Deposit or Withdrawal'],
-        ['Category', 'Required for Income and Expense; must match the Lists sheet and the type. Leave empty for Deposit and Withdrawal.'],
-        ['Institution', 'Required for Deposit and Withdrawal; optional for Income and Expense. Must match the Lists sheet.'],
+        ['Type', 'Income, Expense, or Add Money'],
+        ['Category', 'Required for Income and Expense; must match the Lists sheet and the type. Leave empty for Add Money.'],
+        ['Institution', 'Required Account name for every entry (must match the Lists sheet). Column header stays Institution.'],
         ['Amount', 'A positive number'],
         ['Currency', 'A code from the Lists sheet, for example BDT or USD'],
         ['Rate', 'Required for a foreign currency (BDT per 1 unit). Leave empty for BDT.'],
@@ -141,7 +141,7 @@ const ExcelTools = (function () {
   const CHUNK = 100;            // rows per server call (server limit)
   const MAX_IMPORT_ROWS = 2000; // safety limit per file
   const MAX_SHOWN_ERRORS = 30;
-  const TYPES = ['Income', 'Expense', 'Deposit', 'Withdrawal'];
+  const TYPES = ['Income', 'Expense', 'Add Money'];
   let ready = null;             // { batchId, rows } waiting for the Import button
   let busy = false;
 
@@ -297,13 +297,25 @@ const ExcelTools = (function () {
       const batchId = await fileBatchId(buf);
       const parts = chunks(parsed.rows, CHUNK);
       let errors = [], wouldImport = 0, duplicates = 0;
+      const seenErr = Object.create(null);
       for (let i = 0; i < parts.length; i++) {
         impNote('Checking rows... ' + Math.min((i + 1) * CHUNK, parsed.rows.length) + ' of ' + parsed.rows.length, true);
         const r = await Api.call('importEntries', { batchId: batchId, rows: parts[i], dryRun: true });
-        errors = errors.concat(r.errors);
+        (r.errors || []).forEach(function (err) {
+          errors.push(err);
+          seenErr[err.n + ':' + (err.field || '')] = true;
+        });
         wouldImport += r.wouldImport;
         duplicates += r.duplicates;
       }
+      // Enforce client-side empty-Account check ("Choose an account") without silent defaulting.
+      parsed.rows.forEach(function (row) {
+        if (!String(row.institution || '').trim() && !seenErr[row.n + ':institution']) {
+          errors.push({ n: row.n, field: 'institution', message: 'Choose an account' });
+          if (wouldImport > 0) wouldImport -= 1;
+        }
+      });
+      errors.sort(function (a, b) { return (a.n || 0) - (b.n || 0); });
       if (errors.length) {
         showErrors(errors);
         impNote(errors.length + ' problem' + (errors.length === 1 ? '' : 's') + ' found. Nothing was imported. Fix the file and choose it again.', false);
@@ -355,6 +367,8 @@ const ExcelTools = (function () {
       $('btn-import-pick').disabled = false;
       // Even a partly finished import changed the data: stale screens must reload.
       if (imported > 0) {
+        if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets', 'reminders']);
+        if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
         if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
         if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
         if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();

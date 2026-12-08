@@ -50,6 +50,8 @@ const Sync = (function () {
     }
     if (sent > 0) {
       Ui.toast(sent === 1 ? '1 waiting entry sent \u2713' : sent + ' waiting entries sent \u2713');
+      if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets', 'reminders']);
+      if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
       if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
       if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
       if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();

@@ -12,6 +12,7 @@ const NotificationsManager = (function () {
   let alerts = [];
   let extAlerts = {};       // alerts handed in by other screens, by source name
   let planReminders = [];   // from the server: plan items that need attention
+  let negativeAccounts = []; // negative accounts from server (name & active flag only)
   let plansLoadedAt = 0;
   const PLANS_TTL_MS = 60000;
   const PLANS_POLL_MS = 300000;
@@ -95,12 +96,16 @@ const NotificationsManager = (function () {
             force: !!force,
             onUpdate: function (fresh) {
               planReminders = (fresh && fresh.reminders) || [];
+              negativeAccounts = Array.isArray(fresh && fresh.negativeAccounts) ? fresh.negativeAccounts : [];
+              checkSmartAlerts();
               render();
               updateBadge();
             }
           })
         : await Api.call('getReminders');
       planReminders = (res && res.reminders) || [];
+      negativeAccounts = Array.isArray(res && res.negativeAccounts) ? res.negativeAccounts : [];
+      checkSmartAlerts();
     } catch (e) {
       return;   // keep what we had; the next try will refresh it
     }
@@ -108,12 +113,14 @@ const NotificationsManager = (function () {
     updateBadge();
   }
 
-  /** Forgets plan reminders (log out) and stops the polling. */
+  /** Forgets plan reminders and negative account alerts (log out). */
   function clearPlans() {
     planReminders = [];
+    negativeAccounts = [];
     extAlerts = {};
     plansLoadedAt = 0;
     if (plansTimer) { clearInterval(plansTimer); plansTimer = null; }
+    checkSmartAlerts();
     render();
     updateBadge();
   }
@@ -205,6 +212,17 @@ const NotificationsManager = (function () {
         onAction: function () { navigateTo('reports'); }
       });
     }
+
+    negativeAccounts.forEach(function (acc) {
+      const label = (acc && acc.name ? acc.name : 'Account') + (acc && acc.active === false ? ' (Inactive)' : '');
+      alerts.push({
+        id: 'neg-acc-' + ((acc && acc.id) || label),
+        title: '⚠️ Account Balance Negative',
+        desc: label + ' balance is negative.',
+        actionLabel: 'View Accounts →',
+        onAction: function () { navigateTo('dashboard', 'dash-savings-list', true); }
+      });
+    });
 
     Object.keys(extAlerts).forEach(function (k) { alerts = alerts.concat(extAlerts[k]); });
   }

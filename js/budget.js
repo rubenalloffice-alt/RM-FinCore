@@ -333,11 +333,11 @@ const BudgetView = (function () {
     if (isMoney) {
       f.push({ key: 'category', label: 'Category', type: 'select',
         options: [{ value: '', label: 'Choose a category' }].concat(c.cats) });
-      f.push({ key: 'institution', label: 'Institution (optional)', type: 'select',
+      f.push({ key: 'institution', label: 'Account (optional)', type: 'select',
         options: [{ value: '', label: 'None' }].concat(c.insts) });
     } else {
-      f.push({ key: 'institution', label: 'Institution', type: 'select',
-        options: [{ value: '', label: 'Choose an institution' }].concat(c.insts) });
+      f.push({ key: 'institution', label: 'Account', type: 'select',
+        options: [{ value: '', label: 'Choose an account' }].concat(c.insts) });
     }
     f.push({ key: 'plannedAmount', label: 'Planned amount (BDT)', type: 'money', placeholder: '0.00' });
     if (repeating) {
@@ -719,8 +719,13 @@ const BudgetView = (function () {
 
   // ---------------------------------------------------------------- item actions
 
-  /** Opens the Add Entry form filled from a plan item. */
+  /** Opens the Add Entry form filled from a plan item; Deposit/Withdrawal plans show transfer notice. */
   function record(it) {
+    if (!it) return;
+    if (it.type === 'Deposit' || it.type === 'Withdrawal') {
+      Ui.toast('Savings transfers arrive with the Transfer feature.');
+      return;
+    }
     if (!window.EntryForm) return;
     EntryForm.prefillFromPlan({
       planId: it.planId, type: it.type, category: it.category, institution: it.institution,
@@ -924,6 +929,10 @@ const BudgetView = (function () {
     if (!id || !PLAN_ID_RE.test(id)) return;
     try {
       const res = await Api.call('getPlanItem', { planId: id });
+      if (res && res.item && (res.item.type === 'Deposit' || res.item.type === 'Withdrawal')) {
+        Ui.toast('Savings transfers arrive with the Transfer feature.');
+        return;
+      }
       if (window.EntryForm) {
         await EntryForm.load();
         EntryForm.prefillFromPlan(Object.assign({}, res.prefill, { title: res.item.title, remaining: res.item.remaining }));

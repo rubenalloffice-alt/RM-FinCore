@@ -223,32 +223,35 @@ const ReportsView = (function () {
     });
   }
 
-  /** Savings balance per institution plus this month's movement. */
+  /** Balance per account plus inflows and expenses. */
   function renderSavings(report, balances) {
     const box = $('r-savings');
     box.textContent = '';
     if (!report) return;
     if (!balances) {
-      box.appendChild(make('p', 'muted', 'Could not load savings balances.'));
+      box.appendChild(make('p', 'muted', 'Could not load account balances.'));
       return;
     }
     const move = {};
-    report.savingsMovement.forEach(function (m) { move[m.institution] = m; });
-    const rows = balances.institutions.filter(function (b) {
-      return b.balance !== 0 || move[b.institution];
+    (report.savingsMovement || []).forEach(function (m) { move[m.institution] = m; });
+    const rows = (balances.institutions || []).filter(function (b) {
+      return b.active !== false || Math.abs(b.balance) > 0.005;
     });
     if (!rows.length) {
-      box.appendChild(make('p', 'muted', 'No savings recorded yet.'));
+      box.appendChild(make('p', 'muted', 'No accounts recorded yet.'));
       return;
     }
     rows.forEach(function (b) {
       const m = move[b.institution];
-      const row = make('div', 'list-row');
+      const row = make('div', 'list-row' + (b.active === false ? ' is-off' : ''));
       const main = make('div', 'list-main');
-      main.appendChild(make('div', 'list-title', b.institution));
-      main.appendChild(make('div', 'list-sub', m
-        ? 'This month: deposited ' + taka(m.deposits) + ', withdrawn ' + taka(m.withdrawals)
-        : 'No movement this month'));
+      const title = make('div', 'list-title', b.institution);
+      if (b.active === false) title.appendChild(make('span', 'chip-off', 'Inactive'));
+      main.appendChild(title);
+      const subText = typeof b.addMoney === 'number'
+        ? (b.type ? b.type + ' \u00B7 ' : '') + 'Added ' + taka(b.addMoney) + ' \u00B7 Income ' + taka(b.income) + ' \u00B7 Expense ' + taka(b.expense)
+        : (m ? 'This month: deposited ' + taka(m.deposits) + ', withdrawn ' + taka(m.withdrawals) : 'No movement this month');
+      main.appendChild(make('div', 'list-sub', subText));
       row.appendChild(main);
       row.appendChild(make('div', 'list-amt' + (b.isNegative ? ' neg' : ''), taka(b.balance)));
       box.appendChild(row);

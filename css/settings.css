@@ -42,6 +42,20 @@
   vertical-align: middle;
 }
 
+.list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.rename-input {
+  width: 100%;
+  min-width: 0;
+  max-width: 260px;
+}
+
 .inline-form {
   display: grid;
   grid-template-columns: 1fr;

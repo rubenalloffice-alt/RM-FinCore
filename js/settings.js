@@ -30,9 +30,11 @@ const Settings = (function () {
     p.className = 'msg' + (ok ? ' ok' : '');
   }
 
-  /** Reloads the Add form lists so new or switched-off items show there. */
+  /** Reloads the Add form lists so new, renamed, or switched-off items show there. */
   async function refreshFormLists() {
-    if (window.AppStore) AppStore.invalidate(['settings', 'lists', 'limits', 'balances', 'entries']);
+    if (window.AppStore) {
+      AppStore.invalidate(['settings', 'lists', 'balances', 'entries', 'reports', 'budgets', 'debts', 'limits', 'reminders']);
+    }
     try { await EntryForm.load(true); } catch (e) { /* the Add form shows its own error */ }
   }
 
@@ -78,15 +80,97 @@ const Settings = (function () {
     });
   }
 
-  /** Draws the institution list. */
+  /** Draws the Account list with name-only inline Rename (type cannot change after creation). */
   function renderInstitutions() {
     const box = $('set-ins-list');
     box.textContent = '';
     data.institutions.forEach(function (i) {
-      box.appendChild(itemRow(i.name, i.type, i.active, function (btn, next) {
-        toggle('setInstitutionActive', i.id, next, btn, 'msg-ins');
-      }));
+      const row = el('div', 'list-row' + (i.active ? '' : ' is-off'));
+
+      const renderReadView = function () {
+        row.textContent = '';
+        const main = el('div', 'list-main');
+        const title = el('div', 'list-title', i.name);
+        if (!i.active) title.appendChild(el('span', 'chip-off', 'Inactive'));
+        main.appendChild(title);
+        main.appendChild(el('div', 'list-sub', i.type));
+        row.appendChild(main);
+
+        const acts = el('div', 'list-actions');
+        const renBtn = el('button', 'btn ghost small', 'Rename');
+        renBtn.type = 'button';
+        renBtn.addEventListener('click', function () { renderEditView(); });
+        const togBtn = el('button', 'btn ghost small', i.active ? 'Turn off' : 'Turn on');
+        togBtn.type = 'button';
+        togBtn.addEventListener('click', function () {
+          toggle('setInstitutionActive', i.id, !i.active, togBtn, 'msg-ins');
+        });
+        acts.appendChild(renBtn);
+        acts.appendChild(togBtn);
+        row.appendChild(acts);
+      };
+
+      const renderEditView = function () {
+        row.textContent = '';
+        const main = el('div', 'list-main');
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.maxLength = 40;
+        inp.className = 'rename-input';
+        inp.value = i.name;
+        inp.setAttribute('aria-label', 'Rename account ' + i.name);
+        main.appendChild(inp);
+        main.appendChild(el('div', 'list-sub', i.type + ' (type cannot change)'));
+        row.appendChild(main);
+
+        const acts = el('div', 'list-actions');
+        const saveBtn = el('button', 'btn primary small', 'Save');
+        saveBtn.type = 'button';
+        const cancelBtn = el('button', 'btn ghost small', 'Cancel');
+        cancelBtn.type = 'button';
+        const saveRename = function () {
+          const nextName = inp.value.trim();
+          if (nextName === i.name) { renderReadView(); return; }
+          renameAccount(i.id, nextName, saveBtn, cancelBtn);
+        };
+        saveBtn.addEventListener('click', saveRename);
+        cancelBtn.addEventListener('click', renderReadView);
+        inp.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') { ev.preventDefault(); saveRename(); }
+          if (ev.key === 'Escape') { ev.preventDefault(); renderReadView(); }
+        });
+        acts.appendChild(saveBtn);
+        acts.appendChild(cancelBtn);
+        row.appendChild(acts);
+        inp.focus();
+        inp.select();
+      };
+
+      renderReadView();
+      box.appendChild(row);
     });
+  }
+
+  /** Renames an account in place (name only) and invalidates cached AppStore slices. */
+  async function renameAccount(id, name, saveBtn, cancelBtn) {
+    saveBtn.disabled = true;
+    cancelBtn.disabled = true;
+    note('msg-ins', '');
+    try {
+      await Api.call('renameInstitution', { id: id, name: name });
+      seq++;
+      if (window.AppStore) {
+        AppStore.invalidate(['settings', 'lists', 'balances', 'entries', 'reports', 'budgets', 'debts', 'limits', 'reminders']);
+      }
+      await loadData();
+      await refreshFormLists();
+      if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
+      note('msg-ins', 'Renamed.', true);
+    } catch (e) {
+      note('msg-ins', e.message);
+      saveBtn.disabled = false;
+      cancelBtn.disabled = false;
+    }
   }
 
   /** Draws the currency list (no switch: currencies cannot be removed). */
@@ -128,9 +212,12 @@ const Settings = (function () {
     try {
       await Api.call(action, { id: id, active: active });
       seq++;
-      if (window.AppStore) AppStore.invalidate(['settings', 'lists', 'limits', 'balances', 'entries']);
+      if (window.AppStore) {
+        AppStore.invalidate(['settings', 'lists', 'balances', 'entries', 'reports', 'budgets', 'debts', 'limits', 'reminders']);
+      }
       await loadData();
       await refreshFormLists();
+      if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
       Ui.toast(active ? 'Turned on.' : 'Turned off. Old entries are unchanged.');
     } catch (e) {
       note(msgId, e.message);
@@ -150,7 +237,9 @@ const Settings = (function () {
     try {
       await Api.call(action, payloadFn());
       seq++;
-      if (window.AppStore) AppStore.invalidate(['settings', 'lists', 'limits', 'balances', 'entries']);
+      if (window.AppStore) {
+        AppStore.invalidate(['settings', 'lists', 'balances', 'entries', 'reports', 'budgets', 'debts', 'limits', 'reminders']);
+      }
       resetFn();
       await loadData();
       await refreshFormLists();
@@ -261,9 +350,18 @@ const Settings = (function () {
       }, 'msg-cat', function () { $('set-cat-name').value = ''; });
     });
     ins.addEventListener('submit', function (ev) {
+      if (!$('set-ins-type').value) {
+        ev.preventDefault();
+        note('msg-ins', 'Choose a type.');
+        $('set-ins-type').focus();
+        return;
+      }
       submitAdd(ev, 'addInstitution', function () {
         return { name: $('set-ins-name').value, type: $('set-ins-type').value };
-      }, 'msg-ins', function () { $('set-ins-name').value = ''; });
+      }, 'msg-ins', function () {
+        $('set-ins-name').value = '';
+        $('set-ins-type').value = '';
+      });
     });
     cur.addEventListener('submit', function (ev) {
       submitAdd(ev, 'addCurrency', function () {
@@ -271,11 +369,15 @@ const Settings = (function () {
       }, 'msg-cur', function () { $('set-cur-code').value = ''; $('set-cur-name').value = ''; });
     });
     const typeSel = $('set-ins-type');
+    const phOpt = document.createElement('option');
+    phOpt.value = '';
+    phOpt.textContent = 'Choose a type';
+    phOpt.selected = true;
+    typeSel.appendChild(phOpt);
     INSTITUTION_TYPES.forEach(function (t) {
       const o = document.createElement('option');
       o.value = t;
       o.textContent = t;
-      if (t === 'Other') o.selected = true;
       typeSel.appendChild(o);
     });
     $('btn-backup').addEventListener('click', runBackup);
@@ -390,6 +492,7 @@ const Settings = (function () {
     });
     ['msg-cat', 'msg-ins', 'msg-cur', 'msg-backup', 'msg-security', 'msg-rem'].forEach(function (id) { note(id, ''); });
     ['set-cat-name', 'set-ins-name', 'set-cur-code', 'set-cur-name'].forEach(function (id) { $(id).value = ''; });
+    if ($('set-ins-type')) $('set-ins-type').value = '';
     $('about-text').textContent = 'Checking server...';
   }
 

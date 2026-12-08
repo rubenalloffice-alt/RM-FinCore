@@ -7,7 +7,7 @@ const Entries = (function () {
 
   const $ = function (id) { return document.getElementById(id); };
   const PAGE_LIMIT = 500;
-  const SAVINGS = ['Deposit', 'Withdrawal'];
+  const NO_CAT_TYPES = ['Add Money', 'Deposit', 'Withdrawal'];
 
   let month = currentMonth();
   let seq = 0;            // ignores answers of older requests
@@ -107,8 +107,8 @@ const Entries = (function () {
 
   /** Builds one entry card. */
   function card(e) {
-    const isSavings = SAVINGS.indexOf(e.type) !== -1;
-    const plus = e.type === 'Income' || e.type === 'Deposit';
+    const isNoCat = NO_CAT_TYPES.indexOf(e.type) !== -1;
+    const plus = e.type === 'Income' || e.type === 'Deposit' || e.type === 'Add Money';
 
     const el = make('article', 'entry' + (e.isDeleted ? ' is-deleted' : ''));
     el.dataset.type = e.type;
@@ -120,8 +120,8 @@ const Entries = (function () {
     top.appendChild(make('span', '', e.date));
     if (e.isDeleted) top.appendChild(make('span', '', '\u00B7 deleted'));
     main.appendChild(top);
-    main.appendChild(make('div', 'entry-title', (isSavings ? e.institution : e.category) || '-'));
-    if (!isSavings && e.institution) main.appendChild(make('div', 'entry-sub', e.institution));
+    main.appendChild(make('div', 'entry-title', (isNoCat ? e.institution : e.category) || '-'));
+    if (!isNoCat && e.institution) main.appendChild(make('div', 'entry-sub', e.institution));
     if (e.details) main.appendChild(make('p', 'entry-details', e.details));
     el.appendChild(main);
 
@@ -167,7 +167,7 @@ const Entries = (function () {
   }
 
   function invalidateCache() {
-    if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets']);
+    if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets', 'reminders']);
   }
 
   function setLoadingState(loading) {
@@ -270,6 +270,7 @@ const Entries = (function () {
       await Api.call('deleteEntry', { entryId: e.entryId });
       invalidateCache();
       if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
+      if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
       Ui.toast('Entry deleted', { label: 'Undo', run: function () { restoreEntry(e); } });
       load(true);
     } catch (err) {
@@ -284,6 +285,7 @@ const Entries = (function () {
       await Api.call('deleteEntry', { entryId: e.entryId, restore: true });
       invalidateCache();
       if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
+      if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
       Ui.toast('Restored');
     } catch (err) {
       Ui.toast(err.message);

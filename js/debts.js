@@ -210,7 +210,7 @@ const DebtsView = (function () {
   function instOptions() {
     const lists = window.EntryForm && EntryForm.getLists ? EntryForm.getLists() : null;
     const insts = lists ? lists.institutions.map(function (i) { return { value: i.name, label: i.name }; }) : [];
-    return [{ value: '', label: 'Choose an institution' }].concat(insts);
+    return [{ value: '', label: 'Choose an account' }].concat(insts);
   }
 
   function debtForm(defaultType, existing) {
@@ -237,7 +237,7 @@ const DebtsView = (function () {
           { key: 'date', label: 'Date', type: 'date', max: todayLocal() },
           { key: 'dueDate', label: 'Due date (optional)', type: 'date' },
           { key: 'recordTx', label: 'Also record ' + txWord + ' in Transactions', type: 'checkbox', rerender: true, hidden: isEdit },
-          { key: 'institution', label: 'Institution', type: 'select', options: instOptions(), hidden: isEdit || v.recordTx !== true },
+          { key: 'institution', label: 'Account', type: 'select', options: instOptions(), hidden: isEdit || v.recordTx !== true },
           { key: 'notes', label: 'Notes (optional)', type: 'textarea' }
         ];
       },
@@ -289,7 +289,7 @@ const DebtsView = (function () {
           { key: 'amount', label: actionName + ' amount (BDT)', type: 'money', placeholder: '0.00' },
           { key: 'date', label: 'Date', type: 'date', max: todayLocal() },
           { key: 'recordTx', label: 'Also record ' + txWord + ' in Transactions', type: 'checkbox', rerender: true },
-          { key: 'institution', label: 'Institution', type: 'select', options: instOptions(), hidden: v.recordTx !== true },
+          { key: 'institution', label: 'Account', type: 'select', options: instOptions(), hidden: v.recordTx !== true },
           { key: 'notes', label: 'Notes (optional)', type: 'textarea' }
         ];
       },
