@@ -541,8 +541,8 @@ const BudgetView = (function () {
     const summary = $('bd-summary');
     const items = $('bd-items');
     if (activeBudgetLoad) activeBudgetLoad.clear();
+    summary.hidden = false;
     if (!cached) {
-      summary.hidden = false;
       $('bd-empty').hidden = true;
       $('bd-edit').hidden = true;
       $('bd-copy').hidden = true;
@@ -606,8 +606,10 @@ const BudgetView = (function () {
           (!currentId || AppStore.has('budget', currentId));
         loading = beginBudgetLoad(cached, function () { reload(true); });
       }
+      const cachedLoad = loading.isCached();
       if (!navigator.onLine) loading.offline();
       else loading.fail(function () { reload(true); });
+      if (!cachedLoad) $('bd-summary').hidden = true;
     }
   }
 
@@ -632,7 +634,7 @@ const BudgetView = (function () {
       detail = res;
       budgets = budgets.map(function (b) { return b.budgetId === currentId ? Object.assign({}, b, res.budget, { summary: res.summary }) : b; });
       render();
-      if (!navigator.onLine) loading.offline();
+      if (!navigator.onLine && loading.isCached()) loading.offline();
       else loading.clear();
       if (activeBudgetLoad === loading) activeBudgetLoad = null;
     };
@@ -647,8 +649,10 @@ const BudgetView = (function () {
       applyDetail(res);
     } catch (e) {
       if (my !== loadSeq) return;
+      const cachedDetail = hasStore && AppStore.has('budget', currentId);
       if (!navigator.onLine) loading.offline();
       else loading.fail(function () { reloadDetail(true); });
+      if (!cachedDetail) $('bd-summary').hidden = true;
     }
   }
 

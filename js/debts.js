@@ -561,7 +561,7 @@ const DebtsView = (function () {
       if ($('db-summary')) $('db-summary').hidden = false;
       render();
       renderDashCard();
-      if (!navigator.onLine) loading.offline();
+      if (!navigator.onLine && loading.isCached()) loading.offline();
       else loading.clear();
       if (activeDebtLoad === loading) activeDebtLoad = null;
     };

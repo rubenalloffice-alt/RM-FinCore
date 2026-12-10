@@ -752,7 +752,6 @@ const EntryForm = (function () {
       if (!all.length) {
         planGroups = [];
         refreshPlanChoices();
-        $('entry-msg').textContent = '';
         clearEntryLoad(activeEntryLoad);
         return;
       }
@@ -783,7 +782,6 @@ const EntryForm = (function () {
         if (!navigator.onLine) loading.offline();
         else loading.fail(function () { loadPlans(true); });
       } else {
-        $('entry-msg').textContent = '';
         clearEntryLoad(loading);
       }
     } catch (e) {
@@ -864,7 +862,6 @@ const EntryForm = (function () {
     const cached = !!lists || (hasStore && AppStore.has('lists')) || !!readListsCache();
     const loading = beginEntryLoad(cached, function () { load(true); });
     if (!navigator.onLine && useCachedLists()) {
-      $('entry-msg').textContent = '';
       clearEntryLoad(loading);
       return;
     }
@@ -885,7 +882,6 @@ const EntryForm = (function () {
     } catch (e) {
       if (seq !== loadSeq) return;
       if ((e.code === 'NETWORK' || !navigator.onLine) && useCachedLists()) {
-        $('entry-msg').textContent = '';
         clearEntryLoad(loading);
         return;
       }

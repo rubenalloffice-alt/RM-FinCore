@@ -142,6 +142,12 @@ const Ui = (function () {
     const clearBusy = function () {
       targets.forEach(function (el) { el.removeAttribute('aria-busy'); });
     };
+    const forgetCurrent = function () {
+      targets.forEach(function (el) {
+        const current = activeLoads.get(el);
+        if (current && current.token === token) activeLoads.delete(el);
+      });
+    };
     const addStatus = function (node) {
       removeStatus();
       if (statusTarget) {
@@ -168,10 +174,7 @@ const Ui = (function () {
           el.classList.add('fade-in');
         });
       }
-      targets.forEach(function (el) {
-        const current = activeLoads.get(el);
-        if (current && current.token === token) activeLoads.delete(el);
-      });
+      forgetCurrent();
       return true;
     };
     const fail = function () {
@@ -190,6 +193,7 @@ const Ui = (function () {
       }
       addStatus(node);
       active = false;
+      forgetCurrent();
       return true;
     };
     const offline = function () {
@@ -213,6 +217,7 @@ const Ui = (function () {
         targets.forEach(function (el) { el.textContent = ''; });
         addStatus(node);
         active = false;
+        forgetCurrent();
       }
       return true;
     };
@@ -220,6 +225,7 @@ const Ui = (function () {
       clear: clear,
       fail: fail,
       offline: offline,
+      isCached: function () { return cached; },
       isStale: function () { return !isCurrent(); }
     };
 

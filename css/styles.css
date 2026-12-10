@@ -791,9 +791,6 @@ textarea {
   border-radius: 8px !important;
   user-select: none !important;
   pointer-events: none !important;
-  filter: blur(1.5px);
-  opacity: 0.82;
-  transition: opacity 0.2s ease;
 }
 
 .skeleton-hero {
