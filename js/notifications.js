@@ -292,9 +292,10 @@ const NotificationsManager = (function () {
 
   /** Formats a one-line summary for an offline entry preview row. */
   function formatEntrySummary(p) {
-    const amt = typeof Ui !== 'undefined' && Ui.money ? Ui.money(p.amount) : p.amount;
+    const moneyFn = typeof Ui !== 'undefined' && Ui.money ? Ui.money : function (v) { return String(v); };
+    if (typeof Queue !== 'undefined' && Queue.payloadSummary) return Queue.payloadSummary(p, moneyFn);
     const what = p.category || p.institution || '';
-    return p.type + ' · ' + amt + ' ' + p.currency + (what ? ' · ' + what : '');
+    return p.type + ' · ' + moneyFn(p.amount) + ' ' + p.currency + (what ? ' · ' + what : '');
   }
 
   /** Renders the contents of the notification drawer. */
@@ -329,9 +330,13 @@ const NotificationsManager = (function () {
           if (loggedIn) {
             let totalBdt = 0;
             offlineItems.forEach(function (i) {
-              const amt = Number(i.payload.amount) || 0;
-              const rate = Number(i.payload.rate) || 1;
-              totalBdt += (i.payload.currency === 'BDT' ? amt : amt * rate);
+              if (typeof Queue !== 'undefined' && Queue.payloadBdt) {
+                totalBdt += Queue.payloadBdt(i.payload);
+              } else {
+                const amt = Number(i.payload.amount) || 0;
+                const rate = Number(i.payload.rate) || 1;
+                totalBdt += (i.payload.currency === 'BDT' ? amt : amt * rate);
+              }
             });
             const formatted = typeof Ui !== 'undefined' && Ui.money ? Ui.money(totalBdt) : String(totalBdt);
             outboxSummary.textContent = '📥 ' + offlineItems.length + ' Offline ' +

@@ -8,14 +8,69 @@
   const TITLES = { dashboard: 'Dashboard', add: 'Add', entries: 'Entries', budget: 'Budget', reports: 'Reports', settings: 'Settings' };
   let guest = false;   // true while the app is open without a PIN login (offline entry only)
   let currentView = 'dashboard';
+  let statusSeq = 0;
+  let statusAbort = null;
+
+  /** Updates the frontend release label shown under setup and login cards. */
+  function setVersionLabels() {
+    const label = typeof APP !== 'undefined' && APP.VERSION ? APP.VERSION : '';
+    if ($('setup-version')) $('setup-version').textContent = label;
+    if ($('login-version')) $('login-version').textContent = label;
+  }
+
+  /** Renders the non-blocking login screen reachability badge. */
+  function setLoginStatus(cls, text) {
+    const btn = $('login-status');
+    const label = $('login-status-text');
+    if (!btn || !label) return;
+    btn.className = 'login-status ' + cls;
+    label.textContent = text;
+  }
+
+  /** Aborts any active pre-login reachability check and discards stale replies. */
+  function abortBackendStatus() {
+    statusSeq++;
+    if (statusAbort) {
+      statusAbort.abort();
+      statusAbort = null;
+    }
+  }
+
+  /** Runs one tokenless ping (~6s, zero retries) while on the login screen. */
+  async function checkBackendStatus() {
+    const loginScreen = $('screen-login');
+    if (!loginScreen || loginScreen.hidden || !Api.getUrl()) return;
+    if (!navigator.onLine) {
+      abortBackendStatus();
+      setLoginStatus('is-offline', 'Offline');
+      return;
+    }
+    abortBackendStatus();
+    const my = ++statusSeq;
+    const ctrl = new AbortController();
+    statusAbort = ctrl;
+    setLoginStatus('is-checking', 'Checking...');
+    try {
+      await Api.call('ping', {}, { noToken: true, retries: 0, timeoutMs: 6000, signal: ctrl.signal });
+      if (my === statusSeq && !loginScreen.hidden) setLoginStatus('is-ok', 'Connected');
+    } catch (e) {
+      if (my !== statusSeq || loginScreen.hidden) return;
+      if (navigator.onLine) setLoginStatus('is-err', "Can't reach server");
+      else setLoginStatus('is-offline', 'Offline');
+    } finally {
+      if (statusAbort === ctrl) statusAbort = null;
+    }
+  }
 
   /** Shows exactly one of the three top-level screens. */
   function showScreen(name) {
+    if (name !== 'login') abortBackendStatus();
     $('screen-setup').hidden = name !== 'setup';
     $('screen-login').hidden = name !== 'login';
     const recScreen = $('screen-recovery');
     if (recScreen) recScreen.hidden = name !== 'recovery';
     $('shell').hidden = name !== 'shell';
+    if (name === 'login') checkBackendStatus();
   }
 
   /** Switches the visible tab in the main app. */
@@ -123,11 +178,16 @@
     pill.title = online ? 'Online (Connected)' : 'No Internet (Offline Mode)';
     pill.setAttribute('aria-label', pill.title);
     $('guest-box').hidden = online || !Api.getUrl();
+    if (!online && $('screen-login') && !$('screen-login').hidden) {
+      abortBackendStatus();
+      setLoginStatus('is-offline', 'Offline');
+    }
   }
 
   /** The internet came back: a guest must unlock so waiting entries can be reviewed and sent. */
   function onOnline() {
     updateNetPill();
+    if ($('screen-login') && !$('screen-login').hidden) checkBackendStatus();
     if (guest) leaveGuest('Back online. Unlock to review and send the entries you noted offline.');
   }
 
@@ -440,6 +500,9 @@
     $('btn-guest').addEventListener('click', enterGuest);
     $('form-setup').addEventListener('submit', onSetupSubmit);
     $('form-login').addEventListener('submit', onLoginSubmit);
+    const loginStatusBtn = $('login-status');
+    if (loginStatusBtn) loginStatusBtn.addEventListener('click', checkBackendStatus);
+    setVersionLabels();
     $('btn-lock').addEventListener('click', lockNow);
     const sideLock = $('btn-sidebar-lock');
     if (sideLock) sideLock.addEventListener('click', lockNow);

@@ -4,9 +4,9 @@
  * survives closing the app and restarting the phone.
  *
  * An item looks like:
- *   { entryId, payload, createdAt, status: 'pending' | 'rejected', error, hold }
- *  - payload: exactly what addEntry needs (it contains the entryId, so a
- *    repeated send can never create a duplicate row on the server)
+ *   { entryId, payload, createdAt, status: 'pending' | 'rejected', error, lineErrors?, hold }
+ *  - entryId: primary key matching payload.entryId (single) or payload.requestId (batch)
+ *  - payload: addEntry data OR addEntryBatch data ({ requestId, ..., lines })
  *  - rejected: the server refused it (for example the category was turned off)
  *  - hold: added without a PIN login; it is only sent after the owner
  *    reviews it and taps Send
@@ -56,14 +56,15 @@ const Queue = (function () {
   }
 
   /**
-   * Saves an entry for later sending.
-   * @param {Object} payload addEntry data (must contain entryId).
+   * Saves a single or multi-line batch entry for later sending.
+   * @param {Object} payload addEntry data (with entryId) or addEntryBatch data (with requestId + lines).
    * @param {{hold?: boolean}=} options hold = added without a PIN login.
    * @returns {Promise<Object>} The stored item.
    */
   async function add(payload, options) {
+    const key = payload.entryId || payload.requestId;
     const item = {
-      entryId: payload.entryId,
+      entryId: key,
       payload: payload,
       createdAt: new Date().toISOString(),
       status: 'pending',
@@ -73,6 +74,37 @@ const Queue = (function () {
     await run('readwrite', function (s) { return s.put(item); });
     changed();
     return item;
+  }
+
+  /** Total typed currency amount across a single or batch queue payload. */
+  function payloadAmount(p) {
+    if (!p || typeof p !== 'object') return 0;
+    if (Array.isArray(p.lines)) {
+      return p.lines.reduce(function (sum, l) { return sum + (Number(l && l.amount) || 0); }, 0);
+    }
+    return Number(p.amount) || 0;
+  }
+
+  /** BDT equivalent across a single or batch queue payload. */
+  function payloadBdt(p) {
+    if (!p || typeof p !== 'object') return 0;
+    const amt = payloadAmount(p);
+    const rate = Number(p.rate) || 1;
+    return p.currency === 'BDT' ? amt : Math.round(amt * rate * 100) / 100;
+  }
+
+  /** One-line plain summary covering both single and multi-line queued items. */
+  function payloadSummary(p, moneyFn) {
+    const fmt = moneyFn || function (v) { return String(v); };
+    const amt = payloadAmount(p);
+    const cur = p.currency || 'BDT';
+    if (Array.isArray(p.lines)) {
+      const countTxt = p.lines.length + (p.lines.length === 1 ? ' line' : ' lines');
+      return p.type + ' \u00B7 ' + countTxt + ' \u00B7 ' + fmt(amt) + ' ' + cur + ' \u00B7 ' + p.date +
+        (p.institution ? ' \u00B7 ' + p.institution : '');
+    }
+    const what = p.category || p.institution || '';
+    return p.type + ' \u00B7 ' + fmt(amt) + ' ' + cur + ' \u00B7 ' + p.date + (what ? ' \u00B7 ' + what : '');
   }
 
   /** Replaces a stored item (used to mark it rejected or released). */
@@ -105,6 +137,7 @@ const Queue = (function () {
     item.payload = newPayload;
     item.status = 'pending';
     item.error = '';
+    delete item.lineErrors;
     await run('readwrite', function (s) { return s.put(item); });
     changed();
     return item;
@@ -136,7 +169,10 @@ const Queue = (function () {
     get: get,
     updatePayload: updatePayload,
     releaseAll: releaseAll,
-    removeAll: removeAll
+    removeAll: removeAll,
+    payloadAmount: payloadAmount,
+    payloadBdt: payloadBdt,
+    payloadSummary: payloadSummary
   };
   if (typeof window !== 'undefined') window.Queue = api;
   return api;

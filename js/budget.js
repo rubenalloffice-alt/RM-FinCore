@@ -23,6 +23,7 @@ const BudgetView = (function () {
   let currentId = '';        // budget open on the Budget screen
   let detail = null;         // { budget, items, summary } of the open budget
   let loadSeq = 0;
+  let activeBudgetLoad = null;
   let wired = false;
   let dashPick = '';         // budget chosen in the dashboard dropdown
   let dashSeq = 0;
@@ -536,51 +537,119 @@ const BudgetView = (function () {
 
   // ---------------------------------------------------------------- loading
 
+  function beginBudgetLoad(cached, retry) {
+    const summary = $('bd-summary');
+    const items = $('bd-items');
+    if (activeBudgetLoad) activeBudgetLoad.clear();
+    if (!cached) {
+      summary.hidden = false;
+      $('bd-empty').hidden = true;
+      $('bd-edit').hidden = true;
+      $('bd-copy').hidden = true;
+      $('bd-delete').hidden = true;
+      $('bd-actions').hidden = true;
+    }
+    activeBudgetLoad = Ui.loadState([summary, items], {
+      cached: cached,
+      skeleton: ['budget-summary', 'budget-items'],
+      statusTarget: items,
+      retry: retry
+    });
+    return activeBudgetLoad;
+  }
+
   /** Loads the budget list and the open budget (reuses AppStore when available). */
   async function reload(force) {
     const my = ++loadSeq;
     const hasStore = typeof AppStore !== 'undefined';
-    if (hasStore) await AppStore.waitBootstrap();
-    if (my !== loadSeq) return;
-    const res = hasStore
-      ? await AppStore.getBudgets({
-          force: !!force,
-          onUpdate: function (fresh) {
-            if (my !== loadSeq) return;
-            budgets = fresh.budgets;
-            currentId = pickBudgetId(budgets);
-            saveBudgetId(currentId);
-            fillSelect();
-            render();
-          }
-        })
-      : await Api.call('listBudgets');
-    if (my !== loadSeq) return;
-    budgets = res.budgets;
-    currentId = pickBudgetId(budgets);
-    saveBudgetId(currentId);
-    fillSelect();
-    await reloadDetail(force);
+    let loading = null;
+    if (!hasStore || !AppStore.has('budgets')) {
+      loading = beginBudgetLoad(false, function () { reload(true); });
+    }
+    try {
+      if (hasStore && !AppStore.has('budgets')) await AppStore.waitBootstrap();
+      if (my !== loadSeq) return;
+      const res = hasStore
+        ? await AppStore.getBudgets({
+            force: !!force,
+            onUpdate: function (fresh) {
+              if (my !== loadSeq) return;
+              budgets = fresh.budgets;
+              currentId = pickBudgetId(budgets);
+              saveBudgetId(currentId);
+              fillSelect();
+            }
+          })
+        : await Api.call('listBudgets');
+      if (my !== loadSeq) return;
+      budgets = res.budgets;
+      currentId = pickBudgetId(budgets);
+      saveBudgetId(currentId);
+      fillSelect();
+      if (!currentId) {
+        detail = null;
+        render();
+        if (loading) loading.clear();
+        return;
+      }
+      if (!loading) {
+        loading = beginBudgetLoad(
+          hasStore && AppStore.has('budget', currentId),
+          function () { reloadDetail(true); }
+        );
+      }
+      await reloadDetail(force, loading);
+    } catch (e) {
+      if (my !== loadSeq) return;
+      if (!loading) {
+        const cached = hasStore && AppStore.has('budgets') &&
+          (!currentId || AppStore.has('budget', currentId));
+        loading = beginBudgetLoad(cached, function () { reload(true); });
+      }
+      if (!navigator.onLine) loading.offline();
+      else loading.fail(function () { reload(true); });
+    }
   }
 
   /** Loads the open budget with its items (reuses AppStore when available). */
-  async function reloadDetail(force) {
+  async function reloadDetail(force, loading) {
     const my = ++loadSeq;
-    if (!currentId) { detail = null; render(); return; }
+    if (!currentId) {
+      detail = null;
+      render();
+      if (loading) loading.clear();
+      return;
+    }
     const hasStore = typeof AppStore !== 'undefined';
+    if (!loading) {
+      loading = beginBudgetLoad(
+        hasStore && AppStore.has('budget', currentId),
+        function () { reloadDetail(true); }
+      );
+    }
     const applyDetail = function (res) {
+      if (my !== loadSeq || loading.isStale()) return;
       detail = res;
       budgets = budgets.map(function (b) { return b.budgetId === currentId ? Object.assign({}, b, res.budget, { summary: res.summary }) : b; });
       render();
+      if (!navigator.onLine) loading.offline();
+      else loading.clear();
+      if (activeBudgetLoad === loading) activeBudgetLoad = null;
     };
-    const res = hasStore
-      ? await AppStore.getBudget(currentId, {
-          force: !!force,
-          onUpdate: function (fresh) { if (my === loadSeq) applyDetail(fresh); }
-        })
-      : await Api.call('getBudget', { budgetId: currentId });
-    if (my !== loadSeq) return;
-    applyDetail(res);
+    try {
+      const res = hasStore
+        ? await AppStore.getBudget(currentId, {
+            force: !!force,
+            onUpdate: function (fresh) { if (my === loadSeq) applyDetail(fresh); }
+          })
+        : await Api.call('getBudget', { budgetId: currentId });
+      if (my !== loadSeq) return;
+      applyDetail(res);
+    } catch (e) {
+      if (my !== loadSeq) return;
+      if (!navigator.onLine) loading.offline();
+      else loading.fail(function () { reloadDetail(true); });
+    }
   }
 
   /** Fills the budget dropdown. */
@@ -990,9 +1059,12 @@ const BudgetView = (function () {
     dashPick = '';
     loadSeq++;
     dashSeq++;
+    if (activeBudgetLoad) activeBudgetLoad.clear();
+    activeBudgetLoad = null;
     if (window.AppStore) AppStore.invalidate(['budgets', 'reminders']);
     setSubTab('budgets');
     if ($('bd-items')) $('bd-items').textContent = '';
+    if ($('bd-summary')) $('bd-summary').textContent = '';
     if ($('dash-budget-body')) $('dash-budget-body').textContent = '';
     try { closeForm(); } catch (e) { /* not open */ }
   }

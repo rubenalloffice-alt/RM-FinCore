@@ -16,6 +16,7 @@ const DashboardView = (function () {
   let revealedUntil = 0;
   let privacyTimer = null;
   let lastTotals = null;
+  let lastTotalsMonth = null;
 
   function currentMonth() {
     const d = new Date();
@@ -399,6 +400,7 @@ const DashboardView = (function () {
 
   function applyData(report, listRes, balances) {
     lastTotals = report && report.totals ? report.totals : null;
+    lastTotalsMonth = lastTotals ? month : null;
     if (lastTotals) {
       renderHero(lastTotals);
       renderMetrics(lastTotals);
@@ -440,7 +442,8 @@ const DashboardView = (function () {
       if (my !== seq) return;
     }
 
-    const needSkeleton = force || !hasStore || !AppStore.has('report', month);
+    const hasCurrentMonthTotals = !!lastTotals && lastTotalsMonth === month;
+    const needSkeleton = !hasCurrentMonthTotals && (!hasStore || !AppStore.has('report', month));
     if (needSkeleton) setLoadingState(true);
 
     let curReport = null;
@@ -478,6 +481,7 @@ const DashboardView = (function () {
       if (my === seq) {
         setLoadingState(false);
         lastTotals = null;
+        lastTotalsMonth = null;
         renderHero(null);
         renderMetrics(null);
       }
@@ -487,6 +491,7 @@ const DashboardView = (function () {
   function clear() {
     invalidateCache();   // never keep the previous session's numbers after a log out
     lastTotals = null;
+    lastTotalsMonth = null;
     hideAmounts();
     $('dash-daily-chart').textContent = '';
     $('dash-category-list').textContent = '';

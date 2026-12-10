@@ -120,25 +120,40 @@ const CategoryLimits = (function () {
   }
 
   /**
-   * After an expense is saved: tells the owner when its category crossed 80% or 100%.
+   * After an expense or multi-line expense batch is saved: tells the owner once
+   * per distinct category when its monthly total crossed 80% or 100%.
    * Shown a moment later so it does not cover the "Saved" message.
-   * @param {{type:string, category?:string, date:string}} payload The saved entry.
+   * @param {{type:string, category?:string, date:string, lines?:Array}} payload The saved entry or batch.
    */
   async function checkAfterSave(payload) {
-    if (!payload || payload.type !== 'Expense' || !payload.category || !navigator.onLine) return;
+    if (!payload || payload.type !== 'Expense' || !payload.date || !navigator.onLine) return;
+    const cats = [];
+    if (Array.isArray(payload.lines)) {
+      payload.lines.forEach(function (l) {
+        if (l && l.category && cats.indexOf(l.category) === -1) cats.push(l.category);
+      });
+    } else if (payload.category) {
+      cats.push(payload.category);
+    }
+    if (!cats.length) return;
     try {
       const hasStore = typeof AppStore !== 'undefined';
       const m = payload.date.slice(0, 7);
       const res = hasStore
         ? await AppStore.getCategoryLimits(m, { force: true })
         : await Api.call('getCategoryLimits', { month: m });
-      const rows = res.categories.filter(function (r) { return r.limit > 0; });
+      const rows = (res.categories || []).filter(function (r) { return r.limit > 0; });
       if (m === thisMonth()) pushBell(rows);
-      const mine = rows.filter(function (r) { return r.category === payload.category; })[0];
-      if (!mine || (mine.level !== 'warn' && mine.level !== 'over')) return;
-      const text = mine.level === 'over'
-        ? payload.category + ': limit reached (' + taka(mine.spent) + ' of ' + taka(mine.limit) + ')'
-        : payload.category + ' is at ' + Math.round(mine.pct) + '% of its monthly limit';
+      const alerts = [];
+      cats.forEach(function (cat) {
+        const mine = rows.filter(function (r) { return r.category === cat; })[0];
+        if (!mine || (mine.level !== 'warn' && mine.level !== 'over')) return;
+        alerts.push(mine.level === 'over'
+          ? cat + ': limit reached (' + taka(mine.spent) + ' of ' + taka(mine.limit) + ')'
+          : cat + ' is at ' + Math.round(mine.pct) + '% of its monthly limit');
+      });
+      if (!alerts.length) return;
+      const text = alerts.join(' \u00B7 ');
       setTimeout(function () { Ui.toast(text, null, 'warn'); }, 1800);
     } catch (e) { /* the warning is a bonus; never block saving */ }
   }

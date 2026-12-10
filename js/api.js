@@ -54,14 +54,15 @@ const Api = (function () {
    * One HTTP attempt. Returns the parsed JSON, or {_nonjson:true} when the
    * reply is not JSON (for example a Google error page).
    */
-  async function postOnce(url, body, externalSignal) {
+  async function postOnce(url, body, externalSignal, timeoutMs) {
     if (externalSignal && externalSignal.aborted) {
       throw new ApiError('ABORTED', 'Request cancelled.');
     }
     const ctrl = new AbortController();
     const onAbort = function () { ctrl.abort(); };
     if (externalSignal) externalSignal.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(function () { ctrl.abort(); }, APP.TIMEOUT_MS);
+    const waitMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : APP.TIMEOUT_MS;
+    const timer = setTimeout(function () { ctrl.abort(); }, waitMs);
     try {
       const res = await fetch(url, {
         method: 'POST',
@@ -85,17 +86,23 @@ const Api = (function () {
   async function call(action, data, options) {
     const url = getUrl();
     if (!url) throw new ApiError('NO_URL', 'Server URL is not set.');
-    const externalSignal = options && options.signal ? options.signal : null;
+    const opts = options || {};
+    const externalSignal = opts.signal ? opts.signal : null;
     if (externalSignal && externalSignal.aborted) {
       throw new ApiError('ABORTED', 'Request cancelled.');
     }
-    const useToken = !(options && options.noToken);
+    const useToken = !opts.noToken;
+    const timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : APP.TIMEOUT_MS;
+    const extraRetries = typeof opts.retries === 'number'
+      ? Math.max(0, Math.floor(opts.retries))
+      : Math.max(0, APP.RETRIES - 1);
+    const maxAttempts = 1 + extraRetries;
     const body = { action: action, token: useToken ? getToken() : '', data: data || {} };
 
     let resp = null;
-    for (let attempt = 1; attempt <= APP.RETRIES; attempt++) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        resp = await postOnce(url, body, externalSignal);
+        resp = await postOnce(url, body, externalSignal, timeoutMs);
         if (resp && !resp._nonjson) break;
       } catch (e) {
         if (externalSignal && externalSignal.aborted) {
@@ -103,7 +110,7 @@ const Api = (function () {
         }
         resp = null;
       }
-      if (attempt < APP.RETRIES) {
+      if (attempt < maxAttempts) {
         if (externalSignal && externalSignal.aborted) {
           throw new ApiError('ABORTED', 'Request cancelled.');
         }

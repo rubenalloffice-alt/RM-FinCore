@@ -218,9 +218,11 @@ const Calc = (function () {
     // Create or reuse preview & operator bar right after inputEl
     const parent = inputEl.parentNode;
     let previewEl = opts.previewEl || null;
+    let createdPreview = false;
     if (!previewEl && parent) {
       previewEl = parent.querySelector('.calc-preview');
       if (!previewEl) {
+        createdPreview = true;
         previewEl = document.createElement('p');
         previewEl.className = 'calc-preview muted small';
         previewEl.hidden = true;
@@ -229,7 +231,9 @@ const Calc = (function () {
     }
 
     let barEl = parent ? parent.querySelector('.calc-bar') : null;
+    let createdBar = false;
     if (!barEl && parent) {
+      createdBar = true;
       barEl = document.createElement('div');
       barEl.className = 'calc-bar';
       barEl.setAttribute('role', 'group');
@@ -333,23 +337,39 @@ const Calc = (function () {
       return { ok: true, empty: false, value: res.value };
     }
 
+    const onKeydown = function (ev) {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        commit(true);
+      }
+    };
+    const onBlur = function () {
+      commit(true);
+    };
+
     if (!inputEl.dataset.calcWired) {
       inputEl.dataset.calcWired = '1';
       inputEl.addEventListener('input', updateLive);
-      inputEl.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          ev.stopPropagation();
-          commit(true);
-        }
-      });
-      inputEl.addEventListener('blur', function () {
-        commit(true);
-      });
+      inputEl.addEventListener('keydown', onKeydown);
+      inputEl.addEventListener('blur', onBlur);
+    }
+
+    function destroy() {
+      inputEl.removeEventListener('input', updateLive);
+      inputEl.removeEventListener('keydown', onKeydown);
+      inputEl.removeEventListener('blur', onBlur);
+      delete inputEl.dataset.calcWired;
+      if (createdBar && barEl && barEl.parentNode) barEl.parentNode.removeChild(barEl);
+      if (createdPreview && previewEl && previewEl.parentNode && !opts.previewEl) {
+        previewEl.parentNode.removeChild(previewEl);
+      }
+      previewEl = null;
+      barEl = null;
     }
 
     updateLive();
-    return { updateLive: updateLive, commit: commit, resolve: resolve };
+    return { updateLive: updateLive, commit: commit, resolve: resolve, destroy: destroy };
   }
 
   const api = {

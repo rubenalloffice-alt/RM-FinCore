@@ -483,6 +483,18 @@ const AppStore = (function () {
           getEntries({ month: prev, limit: ENTRY_PAGE_LIMIT }).catch(function () { return null; })
         ]);
       } catch (e) { /* best effort */ }
+      if (myEpoch !== epoch || !navigator.onLine || !Api.getToken()) return;
+      const recentBudgets = store.budgets && Array.isArray(store.budgets.data && store.budgets.data.budgets)
+        ? store.budgets.data.budgets.filter(function (budget) {
+            return budget && !budget.isDeleted && budget.budgetId;
+          }).slice(0, 6)
+        : [];
+      for (let i = 0; i < recentBudgets.length; i++) {
+        if (myEpoch !== epoch || !navigator.onLine || !Api.getToken()) return;
+        const budgetId = recentBudgets[i].budgetId;
+        if (store.budgetDetails[budgetId]) continue;
+        try { await getBudget(budgetId); } catch (e) { /* best effort */ }
+      }
     }, 650);
   }
 

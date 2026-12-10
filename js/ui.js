@@ -6,6 +6,8 @@ const Ui = (function () {
 
   const $ = function (id) { return document.getElementById(id); };
   let timer = null;
+  const activeLoads = new WeakMap();
+  let loadToken = 0;
 
   /** Formats a number with 2 decimals and thousand separators. */
   function money(n) {
@@ -64,7 +66,183 @@ const Ui = (function () {
     timer = setTimeout(hide, action ? 7000 : 3200);
   }
 
-  const api = { money: money, toast: toast, hide: hide };
+  function makeLoadStatus(text, role, tagName) {
+    const status = document.createElement(tagName || 'div');
+    status.className = 'ux-load-status';
+    status.setAttribute('role', role || 'status');
+    const message = document.createElement('span');
+    message.textContent = text;
+    status.appendChild(message);
+    return status;
+  }
+
+  function makeSkeleton(kind) {
+    const fragment = document.createDocumentFragment();
+    if (kind === 'inline') {
+      const shape = document.createElement('span');
+      shape.className = 'skeleton ux-skeleton-inline ux-load-placeholder';
+      shape.setAttribute('aria-hidden', 'true');
+      fragment.appendChild(shape);
+      return fragment;
+    }
+
+    if (kind === 'budget-summary') {
+      const grid = document.createElement('div');
+      grid.className = 'ux-skeleton-grid ux-load-placeholder';
+      for (let i = 0; i < 4; i++) {
+        const card = document.createElement('div');
+        card.className = 'skeleton ux-skeleton-card';
+        grid.appendChild(card);
+      }
+      fragment.appendChild(grid);
+      return fragment;
+    }
+
+    const count = kind === 'budget-items' ? 2 : 3;
+    for (let i = 0; i < count; i++) {
+      const row = document.createElement('div');
+      row.className = kind === 'budget-items'
+        ? 'card skeleton ux-skeleton-budget-item ux-load-placeholder'
+        : 'skeleton skeleton-row ux-load-placeholder';
+      fragment.appendChild(row);
+    }
+    return fragment;
+  }
+
+  /**
+   * Starts a shared loading state for one or more containers.
+   * Cached content is left untouched; uncached containers receive placeholders and aria-busy.
+   */
+  function loadState(target, options) {
+    options = options || {};
+    const targets = (Array.isArray(target) ? target : [target]).filter(Boolean);
+    const cached = options.cached === true;
+    const statusTarget = options.statusTarget || targets[targets.length - 1];
+    const token = ++loadToken;
+    let status = null;
+    let slowTimer = null;
+    let active = true;
+
+    const isCurrent = function () {
+      return active && targets.every(function (el) {
+        const current = activeLoads.get(el);
+        return !current || current.token === token;
+      });
+    };
+    const removeStatus = function () {
+      if (status && status.parentNode) status.parentNode.removeChild(status);
+      status = null;
+    };
+    const stopTimer = function () {
+      if (slowTimer !== null) {
+        clearTimeout(slowTimer);
+        slowTimer = null;
+      }
+    };
+    const clearBusy = function () {
+      targets.forEach(function (el) { el.removeAttribute('aria-busy'); });
+    };
+    const addStatus = function (node) {
+      removeStatus();
+      if (statusTarget) {
+        status = node;
+        statusTarget.appendChild(status);
+      }
+    };
+    const statusTag = statusTarget && statusTarget.tagName === 'P' ? 'span' : 'div';
+    const clear = function () {
+      if (!isCurrent()) return false;
+      active = false;
+      stopTimer();
+      removeStatus();
+      clearBusy();
+      targets.forEach(function (el) {
+        el.querySelectorAll('.ux-load-placeholder').forEach(function (placeholder) {
+          if (placeholder.parentNode) placeholder.parentNode.removeChild(placeholder);
+        });
+      });
+      if (!cached) {
+        targets.forEach(function (el) {
+          el.classList.remove('fade-in');
+          void el.offsetWidth;
+          el.classList.add('fade-in');
+        });
+      }
+      targets.forEach(function (el) {
+        const current = activeLoads.get(el);
+        if (current && current.token === token) activeLoads.delete(el);
+      });
+      return true;
+    };
+    const fail = function () {
+      if (cached || !isCurrent()) return false;
+      stopTimer();
+      targets.forEach(function (el) { el.textContent = ''; });
+      clearBusy();
+      const node = makeLoadStatus('Could not load. Tap to retry', 'alert', statusTag);
+      if (typeof options.retry === 'function') {
+        const button = document.createElement('button');
+        button.className = 'btn small ghost ux-load-retry';
+        button.type = 'button';
+        button.textContent = 'Retry';
+        button.addEventListener('click', options.retry);
+        node.appendChild(button);
+      }
+      addStatus(node);
+      active = false;
+      return true;
+    };
+    const offline = function () {
+      if (!isCurrent()) return false;
+      stopTimer();
+      clearBusy();
+      if (cached) {
+        const banner = makeLoadStatus('No internet', 'status', statusTag);
+        banner.classList.add('ux-load-offline');
+        addStatus(banner);
+      } else {
+        const node = makeLoadStatus('No internet', 'alert', statusTag);
+        if (typeof options.retry === 'function') {
+          const button = document.createElement('button');
+          button.className = 'btn small ghost ux-load-retry';
+          button.type = 'button';
+          button.textContent = 'Retry';
+          button.addEventListener('click', options.retry);
+          node.appendChild(button);
+        }
+        targets.forEach(function (el) { el.textContent = ''; });
+        addStatus(node);
+        active = false;
+      }
+      return true;
+    };
+    const controller = {
+      clear: clear,
+      fail: fail,
+      offline: offline,
+      isStale: function () { return !isCurrent(); }
+    };
+
+    if (cached || !targets.length) return controller;
+
+    targets.forEach(function (el, index) {
+      const previous = activeLoads.get(el);
+      if (previous && previous.controller) previous.controller.clear();
+      activeLoads.set(el, { token: token, controller: controller });
+      el.setAttribute('aria-busy', 'true');
+      el.textContent = '';
+      const skeleton = Array.isArray(options.skeleton) ? options.skeleton[index] : options.skeleton;
+      el.appendChild(makeSkeleton(skeleton || 'list'));
+    });
+
+    slowTimer = setTimeout(function () {
+      if (isCurrent()) addStatus(makeLoadStatus('Still loading...', 'status', statusTag));
+    }, options.slowAfterMs || 8000);
+
+    return controller;
+  }
+
+  const api = { money: money, toast: toast, hide: hide, loadState: loadState };
   if (typeof window !== 'undefined') window.Ui = api;
   return api;
 })();

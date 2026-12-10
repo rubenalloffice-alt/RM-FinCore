@@ -325,15 +325,37 @@ const Settings = (function () {
     }
   }
 
+  /** Renders server connection info and version mismatch warning if server sends a different version. */
+  function renderAbout(info) {
+    const p = $('about-text');
+    const w = $('about-version-warn');
+    if (!info) {
+      if (p) p.textContent = 'Checking server...';
+      if (w) { w.textContent = ''; w.hidden = true; }
+      return;
+    }
+    if (p) {
+      const ver = info.version ? ', backend ' + info.version : '';
+      p.textContent = 'Connected to ' + info.app + ' (' + info.environment + ')' + ver + ', base currency ' + info.baseCurrency + '.';
+    }
+    if (w) {
+      const appVer = typeof APP !== 'undefined' && APP.VERSION ? APP.VERSION : '';
+      const mismatch = !!(info.version && appVer && info.version !== appVer);
+      w.hidden = !mismatch;
+      w.textContent = mismatch ? 'App and server versions differ. Reload the app.' : '';
+    }
+  }
+
   /** Fills the connection text from the server. */
   async function loadAbout() {
     const p = $('about-text');
+    const w = $('about-version-warn');
     try {
       const info = await Api.call('whoami');
-      p.textContent = 'Connected to ' + info.app + ' (' + info.environment +
-        '), base currency ' + info.baseCurrency + '.';
+      renderAbout(info);
     } catch (e) {
       p.textContent = e.message;
+      if (w) { w.textContent = ''; w.hidden = true; }
     }
   }
 
@@ -427,10 +449,7 @@ const Settings = (function () {
 
   function applyBundle(bundle) {
     if (!bundle) return;
-    if (bundle.about) {
-      $('about-text').textContent = 'Connected to ' + bundle.about.app + ' (' + bundle.about.environment +
-        '), base currency ' + bundle.about.baseCurrency + '.';
-    }
+    if (bundle.about) renderAbout(bundle.about);
     if (bundle.settingsData) {
       data = bundle.settingsData;
       renderAll();
@@ -493,7 +512,7 @@ const Settings = (function () {
     ['msg-cat', 'msg-ins', 'msg-cur', 'msg-backup', 'msg-security', 'msg-rem'].forEach(function (id) { note(id, ''); });
     ['set-cat-name', 'set-ins-name', 'set-cur-code', 'set-cur-name'].forEach(function (id) { $(id).value = ''; });
     if ($('set-ins-type')) $('set-ins-type').value = '';
-    $('about-text').textContent = 'Checking server...';
+    renderAbout(null);
   }
 
   return { show: show, clear: clear };

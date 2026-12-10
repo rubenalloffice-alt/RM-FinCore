@@ -1,47 +1,64 @@
 /**
  * The Add/Edit Entry form: loads the dropdown lists, adapts the fields to
- * the entry type, shows a live BDT preview and saves through the backend.
- * The same entryId is reused until a save succeeds, so a retry after a
- * lost connection can never create a duplicate row.
+ * the entry type, supports 1..20 repeatable lines under one shared header
+ * (Date, Account, Type, Currency, Rate), shows live Calc / BDT totals, and
+ * saves either as a single entry (addEntry / updateEntry) or an atomic batch
+ * (addEntryBatch).
  *
- * The form starts itself: it wires its events when this file loads and
- * loads the lists whenever the main app screen becomes visible.
- *
- * Offline: the lists are remembered on the phone (LISTS_KEY). When there is
- * no internet (or no login), a new entry is saved in the Queue and sent
- * later by Sync. Editing an existing entry always needs internet.
+ * The same client-generated entryId / batchRequestId is reused across retries
+ * of the same submission so lost-connection retries never create duplicates.
+ * Offline: a multi-line entry is saved as ONE Queue item keyed by requestId
+ * and sent later as addEntryBatch by Sync.
  */
 const EntryForm = (function () {
 
   const $ = function (id) { return document.getElementById(id); };
   const NO_CAT_TYPES = ['Add Money', 'Deposit', 'Withdrawal'];
   const LEGACY_TYPES = ['Deposit', 'Withdrawal'];
-  const FIELDS = ['date', 'amount', 'currency', 'rate', 'category', 'institution', 'planId', 'fee', 'feeCategory', 'details'];
+  const HEADER_FIELDS = ['date', 'currency', 'rate', 'institution', 'planId', 'fee', 'feeCategory', 'lines'];
+  const SINGLE_LINE_FIELDS = ['category', 'amount', 'details'];
+  const MAX_LINES = 20;
+  const MAX_DETAILS = 5000;
   const LISTS_KEY = 'ft_lists';   // localStorage: minimal names/types/codes/lastRate only (never amounts/plans)
 
-  let lists = null;       // { categories, institutions, currencies } from the server
-  let planGroups = [];    // [{ budgetId, name, items }] for G1 dropdown
-  let type = 'Expense';   // currently selected entry type
-  let legacyType = '';    // 'Deposit' | 'Withdrawal' only while editing a legacy row
+  let lists = null;            // { categories, institutions, currencies } from the server
+  let planGroups = [];         // [{ budgetId, name, items }] for G1 dropdown
+  let type = 'Expense';        // currently selected entry type
+  let legacyType = '';         // 'Deposit' | 'Withdrawal' only while editing a legacy row
   let legacyOriginalInst = ''; // preserves legacy row's original account on edit
-  let mode = 'add';       // 'add' or 'edit'
-  let entryId = '';       // id for the entry being typed or edited
-  let planId = '';        // plan item this entry is linked to ('' = none)
-  let planTitle = '';     // its name, for the banner
-  let saving = false;     // blocks double taps
-  let inited = false;     // init() runs only once
-  let loadPromise = null; // shares one in-flight load between callers
-  let loadSeq = 0;        // monotonic counter preventing stale list overwrites
-  let amountCalc = null;  // Calc controller on #f-amount
-  let feeCalc = null;     // Calc controller on #f-fee
+  let mode = 'add';            // 'add', 'edit', or 'edit-offline'
+  let entryId = '';            // client id for 1-line submission
+  let batchRequestId = '';     // alphanumeric 8-40 char requestId for 2..20 line submission
+  let offlineKey = '';         // IndexedDB key while editing an existing offline queue item
+  let planId = '';             // plan item this entry is linked to ('' = none)
+  let planTitle = '';          // its name, for the banner
+  let saving = false;          // blocks double taps
+  let inited = false;          // init() runs only once
+  let loadPromise = null;      // shares one in-flight load between callers
+  let loadSeq = 0;             // monotonic counter preventing stale list overwrites
+  let planLoadSeq = 0;
+  let activeEntryLoad = null;
+  let feeCalc = null;          // Calc controller on #f-fee
+  let nextLineUid = 1;         // unique per-row DOM suffix for non-zero lines
+  const lines = [];            // [{ uid, rowEl, headEl, headTitleEl, removeBtn, catWrap, catLabelEl, catEl, catErrEl, amtWrap, amtLabelEl, amtEl, amtErrEl, detWrap, detLabelEl, detEl, detErrEl, calc }]
 
-  /** Makes a new random entry id (letters and digits, 33 chars). */
-  function newId() {
-    const bytes = new Uint8Array(16);
+  /** Makes lowercase hex of N random bytes using Web Crypto. */
+  function randomHex(byteCount) {
+    const bytes = new Uint8Array(byteCount);
     crypto.getRandomValues(bytes);
     let hex = '';
     bytes.forEach(function (b) { hex += b.toString(16).padStart(2, '0'); });
-    return 'e' + hex;
+    return hex;
+  }
+
+  /** Makes a new random single entry id (letters and digits, 33 chars). */
+  function newId() {
+    return 'e' + randomHex(16);
+  }
+
+  /** Makes a new batch requestId (letters and digits only, 25 chars, matches ^[A-Za-z0-9]{8,40}$). */
+  function newBatchId() {
+    return 'b' + randomHex(12);
   }
 
   /** Today's date on this device as yyyy-mm-dd. */
@@ -73,15 +90,37 @@ const EntryForm = (function () {
     window.dispatchEvent(new CustomEvent('goto-view', { detail: name }));
   }
 
-  /** Shows or clears the error text under one field. */
+  /** Creates an element with optional class and text. */
+  function makeEl(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  /** Shows or clears the error text under one header/single-line field. */
   function setFieldError(field, text) {
     const el = document.querySelector('.ferr[data-for="' + field + '"]');
     if (el) el.textContent = text || '';
   }
 
-  /** Clears every field error and the general message. */
+  /** Shows or clears the error text under one line's field. */
+  function setLineError(idx, field, text) {
+    const line = lines[idx];
+    if (!line) return;
+    if (field === 'category') line.catErrEl.textContent = text || '';
+    else if (field === 'amount') line.amtErrEl.textContent = text || '';
+    else if (field === 'details') line.detErrEl.textContent = text || '';
+  }
+
+  /** Clears every header and line field error plus the general message. */
   function clearErrors() {
-    FIELDS.forEach(function (f) { setFieldError(f, ''); });
+    HEADER_FIELDS.concat(SINGLE_LINE_FIELDS).forEach(function (f) { setFieldError(f, ''); });
+    lines.forEach(function (l) {
+      l.catErrEl.textContent = '';
+      l.amtErrEl.textContent = '';
+      l.detErrEl.textContent = '';
+    });
     $('entry-msg').textContent = '';
   }
 
@@ -102,6 +141,225 @@ const EntryForm = (function () {
     });
   }
 
+  /** Fills the Category select inside one line controller while preserving any matching value. */
+  function fillLineCategoryOptions(line) {
+    if (!line || !lists) return;
+    const prev = line.catEl.value;
+    const cats = lists.categories
+      .filter(function (c) { return c.type === type; })
+      .map(function (c) { return { value: c.name, label: c.name }; });
+    fillSelect(line.catEl, cats, 'Choose a category');
+    if (prev && cats.some(function (o) { return o.value === prev; })) {
+      line.catEl.value = prev;
+    }
+  }
+
+  /** Builds and attaches one line controller row (with its own Calc instance). */
+  function createLineController() {
+    const uid = nextLineUid++;
+    const rowEl = makeEl('div', 'entry-line-row');
+
+    const headEl = makeEl('div', 'entry-line-head');
+    const headTitleEl = makeEl('span', 'entry-line-num', 'Line ' + (lines.length + 1));
+    const removeBtn = makeEl('button', 'btn ghost small danger-text btn-remove-line', 'Remove');
+    removeBtn.type = 'button';
+    headEl.appendChild(headTitleEl);
+    headEl.appendChild(removeBtn);
+    rowEl.appendChild(headEl);
+
+    const gridEl = makeEl('div', 'entry-line-grid');
+
+    const catWrap = makeEl('div', 'field entry-line-cat-wrap');
+    const catLabelEl = makeEl('label', '', 'Category');
+    const catEl = document.createElement('select');
+    catEl.className = 'line-category';
+    const catErrEl = makeEl('p', 'ferr line-ferr');
+    catWrap.appendChild(catLabelEl);
+    catWrap.appendChild(catEl);
+    catWrap.appendChild(catErrEl);
+
+    const amtWrap = makeEl('div', 'field entry-line-amt-wrap');
+    const amtLabelEl = makeEl('label', '', 'Amount');
+    const amtEl = document.createElement('input');
+    amtEl.type = 'text';
+    amtEl.inputMode = 'decimal';
+    amtEl.placeholder = '0.00';
+    amtEl.className = 'line-amount';
+    const amtErrEl = makeEl('p', 'ferr line-ferr');
+    amtWrap.appendChild(amtLabelEl);
+    amtWrap.appendChild(amtEl);
+    amtWrap.appendChild(amtErrEl);
+
+    gridEl.appendChild(catWrap);
+    gridEl.appendChild(amtWrap);
+    rowEl.appendChild(gridEl);
+
+    const detWrap = makeEl('div', 'field entry-line-det-wrap');
+    const detLabelEl = makeEl('label', '', 'Details');
+    const detEl = document.createElement('textarea');
+    detEl.rows = 2;
+    detEl.maxLength = MAX_DETAILS;
+    detEl.placeholder = 'Where, why, who...';
+    detEl.className = 'line-details';
+    const detErrEl = makeEl('p', 'ferr line-ferr');
+    detWrap.appendChild(detLabelEl);
+    detWrap.appendChild(detEl);
+    detWrap.appendChild(detErrEl);
+    rowEl.appendChild(detWrap);
+
+    let calc = null;
+    if (window.Calc) {
+      calc = Calc.attach(amtEl, {
+        errorEl: amtErrEl,
+        positiveMsg: 'Enter an amount greater than zero.',
+        onValueChange: updatePreview
+      });
+    } else {
+      amtEl.addEventListener('input', updatePreview);
+    }
+
+    const ctrl = {
+      uid: uid,
+      rowEl: rowEl,
+      headEl: headEl,
+      headTitleEl: headTitleEl,
+      removeBtn: removeBtn,
+      catWrap: catWrap,
+      catLabelEl: catLabelEl,
+      catEl: catEl,
+      catErrEl: catErrEl,
+      amtWrap: amtWrap,
+      amtLabelEl: amtLabelEl,
+      amtEl: amtEl,
+      amtErrEl: amtErrEl,
+      detWrap: detWrap,
+      detLabelEl: detLabelEl,
+      detEl: detEl,
+      detErrEl: detErrEl,
+      calc: calc
+    };
+
+    removeBtn.addEventListener('click', function () {
+      const idx = lines.indexOf(ctrl);
+      if (idx !== -1) removeLine(idx);
+    });
+
+    return ctrl;
+  }
+
+  /** Synchronizes IDs, accessibility labels, visibility, and running totals across lines[]. */
+  function syncLinesUI() {
+    const isMulti = lines.length > 1;
+    const hideCat = NO_CAT_TYPES.indexOf(type) !== -1;
+
+    lines.forEach(function (line, i) {
+      const isFirst = i === 0;
+      line.rowEl.dataset.lineIndex = String(i);
+      line.rowEl.className = 'entry-line-row' + (isMulti ? ' is-multi' : '') + (hideCat ? ' is-no-cat' : '');
+      line.headEl.hidden = !isMulti;
+      line.headTitleEl.textContent = 'Line ' + (i + 1);
+      line.removeBtn.hidden = !isMulti || mode === 'edit';
+      line.removeBtn.setAttribute('aria-label', 'Remove line ' + (i + 1));
+
+      line.catWrap.hidden = hideCat;
+      line.catWrap.id = isFirst ? 'field-category' : '';
+
+      const catId = isFirst ? 'f-category' : ('f-line-cat-' + line.uid);
+      const amtId = isFirst ? 'f-amount' : ('f-line-amt-' + line.uid);
+      const detId = isFirst ? 'f-details' : ('f-line-det-' + line.uid);
+
+      line.catLabelEl.htmlFor = catId;
+      line.catEl.id = catId;
+      line.catErrEl.dataset.for = isFirst ? 'category' : ('line-cat-' + i);
+
+      line.amtLabelEl.htmlFor = amtId;
+      line.amtEl.id = amtId;
+      line.amtErrEl.dataset.for = isFirst ? 'amount' : ('line-amt-' + i);
+
+      line.detLabelEl.htmlFor = detId;
+      line.detEl.id = detId;
+      line.detEl.rows = isMulti ? 2 : 3;
+      line.detErrEl.dataset.for = isFirst ? 'details' : ('line-det-' + i);
+    });
+
+    const lineBar = $('entry-line-bar');
+    if (lineBar) lineBar.hidden = mode === 'edit' || !!legacyType;
+    const addBtn = $('btn-add-line');
+    if (addBtn) addBtn.disabled = lines.length >= MAX_LINES;
+    const limitHint = $('entry-line-limit-hint');
+    if (limitHint) limitHint.hidden = lines.length < MAX_LINES;
+    const multiLineHint = $('entry-multi-line-hint');
+    if (multiLineHint) multiLineHint.hidden = !isMulti || mode === 'edit' || !!legacyType;
+
+    applyMode();
+    updatePreview();
+  }
+
+  /** Clears fee and plan controls when expanding from 1 line to 2+ lines. */
+  function clearSingleLineExtras() {
+    clearPlan();
+    if ($('f-fee')) $('f-fee').value = '';
+    if (feeCalc) feeCalc.updateLive();
+    refreshFeeCategories();
+    setFieldError('planId', '');
+    setFieldError('fee', '');
+    setFieldError('feeCategory', '');
+  }
+
+  /** Appends one line (up to MAX_LINES = 20) and optionally moves focus to its first input. */
+  function addLine(initialData, opts) {
+    if (lines.length >= MAX_LINES || (mode === 'edit' && lines.length >= 1)) return null;
+    if (lines.length === 1 && !(opts && opts.keepExtras)) {
+      clearSingleLineExtras();
+    }
+    const ctrl = createLineController();
+    $('entry-lines').appendChild(ctrl.rowEl);
+    lines.push(ctrl);
+    fillLineCategoryOptions(ctrl);
+    if (initialData) {
+      if (initialData.category && NO_CAT_TYPES.indexOf(type) === -1) ctrl.catEl.value = initialData.category;
+      if (initialData.amount !== undefined && initialData.amount !== null && initialData.amount !== '') {
+        ctrl.amtEl.value = String(initialData.amount);
+      }
+      if (initialData.details !== undefined && initialData.details !== null) {
+        ctrl.detEl.value = String(initialData.details);
+      }
+      if (ctrl.calc) ctrl.calc.updateLive();
+    }
+    syncLinesUI();
+    if (opts && opts.focus) {
+      const target = NO_CAT_TYPES.indexOf(type) === -1 ? ctrl.catEl : ctrl.amtEl;
+      if (target) target.focus();
+    }
+    return ctrl;
+  }
+
+  /** Removes one line by index and cleanly detaches its Calc handlers/DOM. */
+  function removeLine(index) {
+    if (lines.length <= 1 || mode === 'edit') return;
+    const ctrl = lines[index];
+    if (!ctrl) return;
+    const wasTwo = lines.length === 2;
+    if (ctrl.calc && ctrl.calc.destroy) ctrl.calc.destroy();
+    if (ctrl.rowEl.parentNode) ctrl.rowEl.parentNode.removeChild(ctrl.rowEl);
+    lines.splice(index, 1);
+    syncLinesUI();
+    if (wasTwo && lines.length === 1) refreshPlanChoices();
+  }
+
+  /** Collapses extra rows down to line 0 cleanly without leaking listeners. */
+  function trimToSingleLine() {
+    while (lines.length > 1) {
+      const idx = lines.length - 1;
+      const ctrl = lines[idx];
+      if (ctrl.calc && ctrl.calc.destroy) ctrl.calc.destroy();
+      if (ctrl.rowEl.parentNode) ctrl.rowEl.parentNode.removeChild(ctrl.rowEl);
+      lines.pop();
+    }
+    if (!lines.length) addLine(null, { keepExtras: true });
+    syncLinesUI();
+  }
+
   /** Text of the save button for the current mode. */
   function saveLabel() {
     if (mode === 'edit') return 'Update entry';
@@ -115,9 +373,15 @@ const EntryForm = (function () {
 
   function refreshPlanVisibility() {
     const offlineRestricted = isOfflinePlanRestricted();
+    const multiHide = lines.length > 1;
     const wrap = $('field-plan');
     const sel = $('f-plan');
     const offlineMsg = $('plan-offline-msg');
+    if (multiHide) {
+      if (wrap) wrap.hidden = true;
+      if (offlineMsg) offlineMsg.hidden = true;
+      return;
+    }
     if (offlineRestricted) {
       if (wrap) wrap.hidden = true;
       if (sel) sel.hidden = true;
@@ -128,7 +392,7 @@ const EntryForm = (function () {
     }
   }
 
-  /** Updates the title, the save button and the cancel button for the mode. */
+  /** Updates the title, the save button, fee/plan visibility, and the cancel button for the mode. */
   function applyMode() {
     if (mode === 'edit') {
       $('form-title').textContent = 'Edit entry';
@@ -146,7 +410,7 @@ const EntryForm = (function () {
       if ($('btn-discard-offline')) $('btn-discard-offline').hidden = true;
     }
     const feeGroup = $('field-fee-group');
-    if (feeGroup) feeGroup.hidden = mode !== 'add';
+    if (feeGroup) feeGroup.hidden = mode !== 'add' || lines.length > 1;
     $('btn-save').textContent = saveLabel();
     refreshPlanVisibility();
   }
@@ -188,16 +452,14 @@ const EntryForm = (function () {
     else if (fallbackDefault) instSel.value = defaultAccountName();
   }
 
-  /** Rebuilds category, account, and plan choices for the current type. */
+  /** Rebuilds category, account, and plan choices for the current type across all lines. */
   function refreshChoices() {
     if (!lists) return;
     const hideCat = NO_CAT_TYPES.indexOf(type) !== -1;
-    $('field-category').hidden = hideCat;
-
-    const cats = lists.categories
-      .filter(function (c) { return c.type === type; })
-      .map(function (c) { return { value: c.name, label: c.name }; });
-    fillSelect($('f-category'), cats, 'Choose a category');
+    lines.forEach(function (line) {
+      line.catWrap.hidden = hideCat;
+      fillLineCategoryOptions(line);
+    });
 
     const instSel = $('f-institution');
     const prevInst = instSel ? instSel.value : '';
@@ -217,6 +479,12 @@ const EntryForm = (function () {
     const wrap = $('field-plan');
     const sel = $('f-plan');
     if (!wrap || !sel) return;
+    if (lines.length > 1) {
+      sel.textContent = '';
+      wrap.hidden = true;
+      refreshPlanVisibility();
+      return;
+    }
     if (isOfflinePlanRestricted()) {
       if (mode !== 'edit' && mode !== 'edit-offline') {
         planId = '';
@@ -278,7 +546,7 @@ const EntryForm = (function () {
 
   function onPlanSelect() {
     const sel = $('f-plan');
-    if (!sel) return;
+    if (!sel || lines.length > 1) return;
     const picked = sel.value;
     if (!picked) {
       clearPlan();
@@ -288,19 +556,20 @@ const EntryForm = (function () {
     planId = picked;
     planTitle = item ? item.title : (sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : 'plan item');
     showPlanBanner();
-    if (item) {
-      if (!$('f-amount').value.trim()) {
+    if (item && lines[0]) {
+      const l0 = lines[0];
+      if (!l0.amtEl.value.trim()) {
         const amt = item.remaining > 0 ? item.remaining : item.plannedAmount;
-        $('f-amount').value = String(amt);
-        if (amountCalc) amountCalc.updateLive();
+        l0.amtEl.value = String(amt);
+        if (l0.calc) l0.calc.updateLive();
         updatePreview();
       }
-      if (NO_CAT_TYPES.indexOf(type) === -1 && !$('f-category').value && item.category) {
-        $('f-category').value = item.category;
+      if (NO_CAT_TYPES.indexOf(type) === -1 && !l0.catEl.value && item.category) {
+        l0.catEl.value = item.category;
       }
       setAccountValue(item.institution, false);
-      if (!$('f-details').value.trim()) {
-        $('f-details').value = item.title || '';
+      if (!l0.detEl.value.trim()) {
+        l0.detEl.value = item.title || '';
       }
     }
   }
@@ -328,18 +597,51 @@ const EntryForm = (function () {
     updatePreview();
   }
 
-  /** Updates the "= BDT" line under the amount. */
-  function updatePreview() {
-    const el = $('bdt-preview');
-    const code = $('f-currency').value;
-    const amount = parseNumber($('f-amount').value);
-    const rate = parseNumber($('f-rate').value);
-    if (code === 'BDT' || !(amount > 0) || !(rate > 0)) { el.hidden = true; return; }
-    el.textContent = '\u2248 \u09F3 ' + Ui.money(Math.round(amount * rate * 100) / 100) + ' (BDT)';
-    el.hidden = false;
+  /** Computes the sum across all typed line amounts (using Calc helper). */
+  function sumLinesAmount() {
+    let total = 0;
+    lines.forEach(function (l) {
+      const v = parseNumber(l.amtEl.value);
+      if (isFinite(v) && v > 0) total += v;
+    });
+    return Math.round(total * 100) / 100;
   }
 
-  /** Switches the entry type and adapts the form cleanly (supports read-only legacy types). */
+  /** Updates the foreign-currency "= BDT" preview and multi-line running total bar. */
+  function updatePreview() {
+    const bdtEl = $('bdt-preview');
+    const code = $('f-currency').value || 'BDT';
+    const sumAmt = sumLinesAmount();
+    const rate = code === 'BDT' ? 1 : parseNumber($('f-rate').value);
+    const totalBdt = rate > 0 ? Math.round(sumAmt * rate * 100) / 100 : 0;
+
+    if (bdtEl) {
+      if (code === 'BDT' || !(sumAmt > 0) || !(rate > 0)) {
+        bdtEl.hidden = true;
+      } else {
+        bdtEl.textContent = '\u2248 \u09F3 ' + Ui.money(totalBdt) + ' (BDT)';
+        bdtEl.hidden = false;
+      }
+    }
+
+    const totalEl = $('entry-batch-total');
+    if (totalEl) {
+      if (lines.length < 2) {
+        totalEl.hidden = true;
+        totalEl.textContent = '';
+      } else {
+        const prefix = lines.length + ' lines \u00B7 ';
+        totalEl.textContent = code === 'BDT'
+          ? prefix + 'BDT total: \u09F3 ' + Ui.money(totalBdt)
+          : prefix + (rate > 0
+            ? 'BDT total: \u09F3 ' + Ui.money(totalBdt) + ' (' + Ui.money(sumAmt) + ' ' + code + ')'
+            : 'BDT total needs a rate (' + Ui.money(sumAmt) + ' ' + code + ')');
+        totalEl.hidden = false;
+      }
+    }
+  }
+
+  /** Switches the entry type and adapts all lines cleanly (supports read-only legacy types). */
   function setType(next) {
     const isLegacy = LEGACY_TYPES.indexOf(next) !== -1;
     type = next;
@@ -357,7 +659,7 @@ const EntryForm = (function () {
     if (hint) hint.hidden = type !== 'Add Money';
 
     if (!isLegacy) {
-      document.querySelectorAll('.seg-btn').forEach(function (b) {
+      document.querySelectorAll('#seg-type .seg-btn').forEach(function (b) {
         b.classList.toggle('active', b.dataset.type === type);
       });
     }
@@ -369,6 +671,7 @@ const EntryForm = (function () {
       if (existing && existing.type !== type) clearPlan();
     }
     refreshChoices();
+    syncLinesUI();
   }
 
   /** Shows or hides the "linked to plan" banner. */
@@ -401,19 +704,25 @@ const EntryForm = (function () {
     if (!lists) await load();
     if (!lists) { Ui.toast('Could not load your lists. Try again.', null, 'error'); return; }
     mode = 'add';
+    offlineKey = '';
     legacyOriginalInst = '';
     entryId = newId();
+    batchRequestId = newBatchId();
+    trimToSingleLine();
     setType(p.type);
     $('f-date').value = todayLocal();
     $('f-currency').value = 'BDT';
     onCurrencyChange();
-    $('f-amount').value = String(p.amount);
-    if (p.category) $('f-category').value = p.category;
+    const l0 = lines[0];
+    if (l0) {
+      l0.amtEl.value = String(p.amount);
+      if (p.category) l0.catEl.value = p.category;
+      l0.detEl.value = p.details || '';
+      if (l0.calc) l0.calc.updateLive();
+    }
     setAccountValue(p.institution, true);
-    $('f-details').value = p.details || '';
     planId = p.planId;
     planTitle = p.title || p.details || '';
-    if (amountCalc) amountCalc.updateLive();
     updatePreview();
     applyMode();
     refreshPlanChoices();
@@ -424,21 +733,27 @@ const EntryForm = (function () {
 
   /** Fetches open budget plan items for the G1 dropdown (reuses AppStore when available). */
   async function loadPlans(force) {
+    const my = ++planLoadSeq;
     if (isOfflinePlanRestricted()) {
       planGroups = [];
       refreshPlanChoices();
       return;
     }
+    let loading = null;
     try {
       const hasStore = typeof AppStore !== 'undefined';
-      if (hasStore) await AppStore.waitBootstrap();
+      if (hasStore && !AppStore.has('budgets')) await AppStore.waitBootstrap();
+      if (my !== planLoadSeq) return;
       const res = hasStore
         ? await AppStore.getBudgets({ force: !!force })
         : await Api.call('listBudgets');
+      if (my !== planLoadSeq) return;
       const all = Array.isArray(res && res.budgets) ? res.budgets.filter(function (b) { return !b.isDeleted; }) : [];
       if (!all.length) {
         planGroups = [];
         refreshPlanChoices();
+        $('entry-msg').textContent = '';
+        clearEntryLoad(activeEntryLoad);
         return;
       }
       const defId = res.defaultBudgetId || '';
@@ -448,10 +763,14 @@ const EntryForm = (function () {
         return 0;
       });
       const picked = all.slice(0, 3);
+      const cachedDetails = hasStore && picked.every(function (b) { return AppStore.has('budget', b.budgetId); });
+      loading = beginEntryLoad(cachedDetails || planGroups.length > 0, function () { loadPlans(true); });
       const details = await Promise.all(picked.map(function (b) {
         const p = hasStore ? AppStore.getBudget(b.budgetId, { force: !!force }) : Api.call('getBudget', { budgetId: b.budgetId });
         return p.catch(function () { return null; });
       }));
+      if (my !== planLoadSeq) return;
+      const failed = details.some(function (d) { return !d || !d.budget; });
       if (isOfflinePlanRestricted()) {
         planGroups = [];
       } else {
@@ -460,9 +779,20 @@ const EntryForm = (function () {
         });
       }
       refreshPlanChoices();
+      if (failed) {
+        if (!navigator.onLine) loading.offline();
+        else loading.fail(function () { loadPlans(true); });
+      } else {
+        $('entry-msg').textContent = '';
+        clearEntryLoad(loading);
+      }
     } catch (e) {
+      if (my !== planLoadSeq) return;
       planGroups = [];
       refreshPlanChoices();
+      if (!loading) loading = beginEntryLoad(false, function () { loadPlans(true); });
+      if (!navigator.onLine) loading.offline();
+      else loading.fail(function () { loadPlans(true); });
     }
   }
 
@@ -499,6 +829,22 @@ const EntryForm = (function () {
     } catch (e) { return null; }
   }
 
+  function beginEntryLoad(cached, retry) {
+    if (activeEntryLoad) activeEntryLoad.clear();
+    activeEntryLoad = Ui.loadState($('entry-msg'), {
+      cached: cached,
+      skeleton: 'inline',
+      retry: retry
+    });
+    return activeEntryLoad;
+  }
+
+  function clearEntryLoad(load) {
+    if (!load) return;
+    load.clear();
+    if (activeEntryLoad === load) activeEntryLoad = null;
+  }
+
   /** Uses the remembered lists. Returns true when there were some. */
   function useCachedLists() {
     const cached = readListsCache();
@@ -514,10 +860,17 @@ const EntryForm = (function () {
 
   /** Fetches the lists and fills the dropdowns. Falls back to the remembered lists offline. */
   async function fetchLists(force, seq) {
-    if (!navigator.onLine && useCachedLists()) return;
+    const hasStore = typeof AppStore !== 'undefined';
+    const cached = !!lists || (hasStore && AppStore.has('lists')) || !!readListsCache();
+    const loading = beginEntryLoad(cached, function () { load(true); });
+    if (!navigator.onLine && useCachedLists()) {
+      $('entry-msg').textContent = '';
+      clearEntryLoad(loading);
+      return;
+    }
+    if (!lists && cached) useCachedLists();
     try {
-      const hasStore = typeof AppStore !== 'undefined';
-      if (hasStore) await AppStore.waitBootstrap();
+      if (hasStore && !AppStore.has('lists')) await AppStore.waitBootstrap();
       if (seq !== loadSeq) return;
       const next = hasStore ? await AppStore.getLists({ force: !!force }) : await Api.call('getLists');
       if (seq !== loadSeq) return;
@@ -526,15 +879,18 @@ const EntryForm = (function () {
       refreshCurrencies();
       refreshFeeCategories();
       refreshChoices();
-      loadPlans(force);
       $('entry-msg').textContent = '';
+      clearEntryLoad(loading);
+      loadPlans(force);
     } catch (e) {
       if (seq !== loadSeq) return;
-      if (e.code === 'NETWORK' && useCachedLists()) return;
-      lists = null;
-      $('entry-msg').textContent = !navigator.onLine
-        ? 'Open the app once with internet to load your categories.'
-        : 'Could not load the lists: ' + e.message + ' Tap Save to try again.';
+      if ((e.code === 'NETWORK' || !navigator.onLine) && useCachedLists()) {
+        $('entry-msg').textContent = '';
+        clearEntryLoad(loading);
+        return;
+      }
+      if (!navigator.onLine) loading.offline();
+      else loading.fail(function () { load(true); });
     }
   }
 
@@ -564,69 +920,134 @@ const EntryForm = (function () {
     return lists;
   }
 
-  /** Quick checks so obvious mistakes show up instantly. Returns true when fine. */
+  /** Quick checks matching backend rules for header and every line. Returns true when fine. */
   function validateClient() {
     clearErrors();
     let ok = true;
-    const fail = function (field, text) { setFieldError(field, text); ok = false; };
+    let firstBadEl = null;
+    const fail = function (field, text, el) {
+      setFieldError(field, text);
+      if (!firstBadEl && el) firstBadEl = el;
+      ok = false;
+    };
+    const failLine = function (idx, field, text, el) {
+      setLineError(idx, field, text);
+      if (!firstBadEl && el) firstBadEl = el;
+      ok = false;
+    };
     const hideCat = NO_CAT_TYPES.indexOf(type) !== -1;
 
-    if (!$('f-date').value) fail('date', 'Pick a date.');
-    if (amountCalc) {
-      const aRes = amountCalc.resolve();
-      if (!aRes.ok) ok = false;
-    } else {
-      const amount = parseNumber($('f-amount').value);
-      if (!(amount > 0)) fail('amount', 'Enter an amount greater than zero.');
+    if (!$('f-date').value) fail('date', 'Pick a date.', $('f-date'));
+    const needAcc = !(legacyType && legacyOriginalInst === '');
+    if (needAcc && !$('f-institution').value) fail('institution', 'Choose an account.', $('f-institution'));
+    if ($('f-currency').value !== 'BDT' && !(parseNumber($('f-rate').value) > 0)) {
+      fail('rate', 'Enter the conversion rate.', $('f-rate'));
     }
-    if (mode === 'add' && $('f-fee')) {
+
+    if (lines.length < 1 || lines.length > MAX_LINES) {
+      fail('lines', 'Entries must have between 1 and ' + MAX_LINES + ' lines.', $('btn-add-line'));
+    }
+
+    lines.forEach(function (l, idx) {
+      if (!hideCat) {
+        const categoryMatchesType = Array.prototype.some.call(l.catEl.options, function (option) {
+          return option.value === l.catEl.value && option.value !== '';
+        });
+        if (!categoryMatchesType) {
+          failLine(idx, 'category', l.catEl.value
+            ? 'Choose a category for this entry type.'
+            : 'Choose a category.', l.catEl);
+        }
+      }
+      if (l.calc) {
+        const aRes = l.calc.resolve();
+        if (!aRes.ok) {
+          if (!firstBadEl) firstBadEl = l.amtEl;
+          ok = false;
+        }
+      } else {
+        const amount = parseNumber(l.amtEl.value);
+        if (!(amount > 0)) failLine(idx, 'amount', 'Enter an amount greater than zero.', l.amtEl);
+      }
+      if (l.detEl.value.length > MAX_DETAILS) {
+        failLine(idx, 'details', 'Details can have at most ' + MAX_DETAILS + ' characters.', l.detEl);
+      }
+    });
+
+    if (lines.length === 1 && mode === 'add' && $('f-fee')) {
       if (feeCalc) {
         const fRes = feeCalc.resolve();
-        if (!fRes.ok) ok = false;
-        else if (fRes.value > 0 && $('f-fee-cat') && !$('f-fee-cat').value) {
-          fail('feeCategory', 'Choose a fee category.');
+        if (!fRes.ok) {
+          if (!firstBadEl) firstBadEl = $('f-fee');
+          ok = false;
+        } else if (fRes.value > 0 && $('f-fee-cat') && !$('f-fee-cat').value) {
+          fail('feeCategory', 'Choose a fee category.', $('f-fee-cat'));
         }
       } else {
         const rawFee = $('f-fee').value.trim();
         if (rawFee !== '') {
           const feeVal = parseNumber(rawFee);
-          if (!isFinite(feeVal) || feeVal < 0) fail('fee', 'Invalid amount');
+          if (!isFinite(feeVal) || feeVal < 0) fail('fee', 'Invalid amount', $('f-fee'));
         }
       }
     }
-    if ($('f-currency').value !== 'BDT' && !(parseNumber($('f-rate').value) > 0)) {
-      fail('rate', 'Enter the conversion rate.');
-    }
-    if (!hideCat && !$('f-category').value) fail('category', 'Choose a category.');
-    const needAcc = !(legacyType && legacyOriginalInst === '');
-    if (needAcc && !$('f-institution').value) fail('institution', 'Choose an account.');
+
+    if (!ok && firstBadEl && firstBadEl.focus) firstBadEl.focus();
     return ok;
   }
 
-  /** Collects the form values into the request data. */
-  function buildPayload() {
+  /** Collects 1-line values into addEntry/updateEntry data. */
+  function buildSinglePayload() {
     const code = $('f-currency').value;
     const hideCat = NO_CAT_TYPES.indexOf(type) !== -1;
+    const l0 = lines[0];
     const data = {
-      entryId: entryId,
+      entryId: entryId || newId(),
       type: legacyType || type,
       date: $('f-date').value,
-      amount: parseNumber($('f-amount').value),
+      amount: parseNumber(l0.amtEl.value),
       currency: code,
       institution: $('f-institution').value,
-      details: $('f-details').value,
+      details: l0.detEl.value,
       source: 'app'
     };
     if (code !== 'BDT') data.rate = parseNumber($('f-rate').value);
-    if (!hideCat) data.category = $('f-category').value;
+    if (!hideCat) data.category = l0.catEl.value;
     if (mode === 'edit') data.planId = planId;        // '' removes an old link
     else if (planId) data.planId = planId;
     return data;
   }
 
-  /** Builds a companion Expense entry payload when G2 Charge / Fee > 0 (add mode only). */
+  /** Collects 2..20 line values into addEntryBatch request data. */
+  function buildBatchPayload() {
+    const code = $('f-currency').value;
+    const hideCat = NO_CAT_TYPES.indexOf(type) !== -1;
+    if (!batchRequestId || !/^[A-Za-z0-9]{8,40}$/.test(batchRequestId)) {
+      batchRequestId = newBatchId();
+    }
+    const data = {
+      requestId: batchRequestId,
+      date: $('f-date').value,
+      type: type,
+      institution: $('f-institution').value,
+      currency: code,
+      source: 'app',
+      lines: lines.map(function (l) {
+        const lineObj = {
+          amount: parseNumber(l.amtEl.value),
+          details: l.detEl.value
+        };
+        if (!hideCat) lineObj.category = l.catEl.value;
+        return lineObj;
+      })
+    };
+    if (code !== 'BDT') data.rate = parseNumber($('f-rate').value);
+    return data;
+  }
+
+  /** Builds a companion Expense entry payload when G2 Charge / Fee > 0 (1-line add mode only). */
   function buildFeePayload(mainPayload) {
-    if (mode !== 'add' || !$('f-fee')) return null;
+    if (mode !== 'add' || lines.length > 1 || !$('f-fee')) return null;
     const raw = $('f-fee').value.trim();
     if (!raw) return null;
     const feeVal = parseNumber(raw);
@@ -650,7 +1071,7 @@ const EntryForm = (function () {
     return feeData;
   }
 
-  /** True when the stored entry matches what we sent. */
+  /** True when the stored single entry matches what we sent. */
   function sameEntry(sent, stored) {
     return sent.type === stored.type && sent.date === stored.date &&
       sent.amount === stored.amount && sent.currency === stored.currency &&
@@ -658,18 +1079,40 @@ const EntryForm = (function () {
       sent.details.trim() === stored.details;
   }
 
-  /** Clears the typed amount, fee, details, category, and resets Account to default Cash-type. */
+  /** True when every stored batch row matches the submitted shared fields and line values. */
+  function sameBatch(sent, storedRows) {
+    if (!Array.isArray(storedRows) || storedRows.length !== sent.lines.length) return false;
+    return storedRows.every(function (stored, index) {
+      const line = sent.lines[index];
+      const accountMatches = sent.accountId
+        ? sent.accountId === stored.accountId
+        : sent.institution === stored.institution;
+      return stored.date === sent.date && stored.type === sent.type &&
+        stored.currency === sent.currency && accountMatches &&
+        (!sent.institution || sent.institution === stored.institution) &&
+        Number(line.amount) === Number(stored.amount) &&
+        (line.category || '') === (stored.category || '') &&
+        String(line.details || '').trim() === String(stored.details || '').trim();
+    });
+  }
+
+  /** Clears all line values back to one clean row and generates fresh client IDs. */
   function resetFields() {
     legacyOriginalInst = '';
-    $('f-amount').value = '';
+    offlineKey = '';
+    trimToSingleLine();
+    const l0 = lines[0];
+    if (l0) {
+      l0.amtEl.value = '';
+      l0.detEl.value = '';
+      l0.catEl.value = '';
+      if (l0.calc) l0.calc.updateLive();
+    }
     if ($('f-fee')) $('f-fee').value = '';
-    $('f-details').value = '';
-    $('f-category').value = '';
-    $('f-institution').value = defaultAccountName();
-    $('f-currency').value = 'BDT';
-    if (amountCalc) amountCalc.updateLive();
     if (feeCalc) feeCalc.updateLive();
     refreshFeeCategories();
+    $('f-institution').value = defaultAccountName();
+    $('f-currency').value = 'BDT';
     onCurrencyChange();
     clearErrors();
     clearPlan();
@@ -680,6 +1123,8 @@ const EntryForm = (function () {
       dateEl.value = today;
     }
     entryId = newId();
+    batchRequestId = newBatchId();
+    syncLinesUI();
   }
 
   /** Keeps the date input's max date synced with today (handles midnight rollover). */
@@ -693,6 +1138,7 @@ const EntryForm = (function () {
   /** Leaves edit mode and returns the form to a clean "add" state. */
   function leaveEdit() {
     mode = 'add';
+    offlineKey = '';
     legacyOriginalInst = '';
     if (LEGACY_TYPES.indexOf(type) !== -1) type = 'Expense';
     setType(type || 'Expense');
@@ -701,26 +1147,32 @@ const EntryForm = (function () {
     applyMode();
   }
 
-  /** Fills the form with an existing entry and switches to edit mode (safe for legacy types). */
+  /** Fills the form with an existing entry and switches to single-line edit mode. */
   function startEdit(entry) {
     if (!lists) return;
     mode = 'edit';
+    offlineKey = '';
     entryId = entry.entryId;
     planId = entry.planId || '';
     const foundPlan = planId ? findPlanInGroups(planId) : null;
     planTitle = foundPlan ? foundPlan.title : (planId ? 'a plan item' : '');
     showPlanBanner();
     legacyOriginalInst = entry.institution || '';
+    trimToSingleLine();
     setType(entry.type);
     $('f-date').value = entry.date;
     $('f-currency').value = entry.currency;
     onCurrencyChange();
     $('f-rate').value = entry.currency === 'BDT' ? '' : String(entry.rate);
-    $('f-amount').value = String(entry.amount);
-    if (amountCalc) amountCalc.updateLive();
+    const l0 = lines[0];
+    if (l0) {
+      l0.amtEl.value = String(entry.amount);
+      if (l0.calc) l0.calc.updateLive();
+      if (entry.category) l0.catEl.value = entry.category;
+      l0.detEl.value = entry.details;
+    }
     if ($('f-fee')) $('f-fee').value = '';
     if (feeCalc) feeCalc.updateLive();
-    if (entry.category) $('f-category').value = entry.category;
     const instSel = $('f-institution');
     if (entry.institution && !Array.prototype.some.call(instSel.options, function (o) { return o.value === entry.institution; })) {
       const legacyOpt = document.createElement('option');
@@ -729,43 +1181,79 @@ const EntryForm = (function () {
       instSel.appendChild(legacyOpt);
     }
     instSel.value = entry.institution || '';
-    $('f-details').value = entry.details;
     updatePreview();
-    applyMode();
+    syncLinesUI();
     gotoView('add');
   }
 
-  /** Fills form inputs from a queued or rejected offline payload. */
+  /** Populates shared header and 1..N lines from a queued or rejected offline payload. */
   function populateDraftFields(p) {
+    trimToSingleLine();
     setType(p.type === 'Deposit' ? 'Add Money' : (p.type === 'Withdrawal' ? 'Expense' : p.type));
-    $('f-date').value = p.date;
-    $('f-currency').value = p.currency;
+    $('f-date').value = p.date || todayLocal();
+    $('f-currency').value = p.currency || 'BDT';
     onCurrencyChange();
     if (p.currency !== 'BDT' && p.rate) $('f-rate').value = String(p.rate);
-    $('f-amount').value = String(p.amount);
-    if (amountCalc) amountCalc.updateLive();
-    if (p.category) $('f-category').value = p.category;
     setAccountValue(p.institution, true);
-    $('f-details').value = p.details || '';
+
+    const srcLines = Array.isArray(p.lines) && p.lines.length
+      ? p.lines
+      : [{ category: p.category || '', amount: p.amount, details: p.details || '' }];
+
+    const l0 = lines[0];
+    if (l0 && srcLines[0]) {
+      if (srcLines[0].amount !== undefined && srcLines[0].amount !== null) l0.amtEl.value = String(srcLines[0].amount);
+      if (l0.calc) l0.calc.updateLive();
+      if (srcLines[0].category && NO_CAT_TYPES.indexOf(type) === -1) l0.catEl.value = srcLines[0].category;
+      l0.detEl.value = srcLines[0].details || '';
+    }
+    for (let i = 1; i < srcLines.length && i < MAX_LINES; i++) {
+      addLine(srcLines[i], { keepExtras: true });
+    }
     updatePreview();
-    applyMode();
+    syncLinesUI();
     gotoView('add');
   }
 
-  /** Puts a not-accepted waiting entry back into the form so it can be corrected. */
-  function loadDraft(p) {
-    if (!lists) return;
+  /** Applies line-level validation errors cleanly onto rendered line rows. */
+  function applyLineErrors(lineErrors) {
+    let firstErrorField = null;
+    (lineErrors || []).forEach(function (le) {
+      if (!le || typeof le.index !== 'number') return;
+      setLineError(le.index, le.field, le.message || '');
+      if (!firstErrorField && lines[le.index]) {
+        const line = lines[le.index];
+        if (le.field === 'category') firstErrorField = line.catEl;
+        else if (le.field === 'amount') firstErrorField = line.amtEl;
+        else if (le.field === 'details') firstErrorField = line.detEl;
+      }
+    });
+    if (firstErrorField) {
+      firstErrorField.scrollIntoView({ block: 'center' });
+      firstErrorField.focus();
+    }
+  }
+
+  /** Puts a not-accepted waiting entry (single or batch) back into the form to be fixed. */
+  function loadDraft(p, lineErrors, errMsg) {
+    if (!lists) {
+      load().then(function () { loadDraft(p, lineErrors, errMsg); });
+      return;
+    }
     mode = 'add';
+    offlineKey = '';
     legacyOriginalInst = '';
     entryId = newId();
+    batchRequestId = (p.requestId && /^[A-Za-z0-9]{8,40}$/.test(p.requestId)) ? p.requestId : newBatchId();
     planId = p.planId || '';
     planTitle = planId ? 'a plan item' : '';
     showPlanBanner();
     populateDraftFields(p);
-    $('entry-msg').textContent = 'Fix the highlighted problem, then save again.';
+    if (Array.isArray(lineErrors) && lineErrors.length) applyLineErrors(lineErrors);
+    $('entry-msg').textContent = errMsg || 'Fix the highlighted problem, then save again.';
   }
 
-  /** Loads an existing offline entry into the form for editing. */
+  /** Loads an existing offline entry (single or batch) into the form for editing. */
   function startEditOffline(item) {
     if (!lists) {
       load().then(function () { startEditOffline(item); });
@@ -773,13 +1261,15 @@ const EntryForm = (function () {
     }
     mode = 'edit-offline';
     legacyOriginalInst = '';
-    entryId = item.entryId;
-    const p = item.payload;
+    offlineKey = item.entryId;
+    entryId = (item.payload && item.payload.entryId) || newId();
+    const p = item.payload || {};
+    batchRequestId = (p.requestId && /^[A-Za-z0-9]{8,40}$/.test(p.requestId)) ? p.requestId : newBatchId();
     planId = p.planId || '';
     planTitle = planId ? 'a plan item' : '';
     showPlanBanner();
     populateDraftFields(p);
-    $('f-amount').focus();
+    if (lines[0]) lines[0].amtEl.focus();
     $('entry-msg').textContent = 'Editing offline draft. Click "Save changes" or "Discard Draft".';
   }
 
@@ -795,11 +1285,20 @@ const EntryForm = (function () {
     }, 1500);
   }
 
+  /** Invalidates AppStore and view caches after saving entries. */
+  function invalidateAfterSave() {
+    if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets', 'reminders']);
+    if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
+    if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
+    if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
+    if (window.BudgetView) BudgetView.invalidate();
+  }
+
   /**
-   * Saves a new entry on the phone for later sending.
-   * @param {Object} payload addEntry data.
+   * Saves a single or multi-line batch entry on the phone for later sending.
+   * @param {Object} payload addEntry or addEntryBatch data.
    * @param {boolean} hold true when added without a PIN login.
-   * @returns {Promise<boolean>} true when it was stored.
+   * @returns {Promise<boolean>} true when stored cleanly.
    */
   async function saveOffline(payload, hold, feePayload) {
     try {
@@ -809,12 +1308,13 @@ const EntryForm = (function () {
       $('entry-msg').textContent = 'Could not save on this phone: ' + e.message;
       return false;
     }
+    const isBatch = Array.isArray(payload.lines);
     flashSaveSuccess('✓ Saved!');
     Ui.toast(hold
       ? 'Saved on this phone (Pending unlock)'
-      : 'Saved on phone: queued for sync');
+      : (isBatch ? 'Saved ' + payload.lines.length + ' lines on phone: queued for sync' : 'Saved on phone: queued for sync'));
     resetFields();
-    $('f-amount').focus();
+    if (lines[0]) lines[0].amtEl.focus();
     return true;
   }
 
@@ -822,30 +1322,30 @@ const EntryForm = (function () {
   function cancelEdit() {
     const wasOffline = mode === 'edit-offline';
     leaveEdit();
-    if (!wasOffline) {
-      gotoView('entries');
-    }
+    if (!wasOffline) gotoView('entries');
   }
 
   /** Discards the offline entry being edited. */
   async function discardOffline() {
     if (!window.confirm('Discard this offline entry? It will not be saved anywhere.')) return;
-    if (entryId && Queue.remove) {
-      await Queue.remove(entryId);
+    const keyToDrop = offlineKey || entryId;
+    if (keyToDrop && Queue.remove) {
+      await Queue.remove(keyToDrop);
       Ui.toast('Offline entry discarded');
     }
     leaveEdit();
   }
 
-  /** Form submit: validate, save (add or update), report. */
+  /** Form submit: validate, save (single or batch), and refresh caches. */
   async function onSubmit(ev) {
     ev.preventDefault();
     if (saving) return;
     if (!lists) { await load(); if (!lists) return; }
     if (!validateClient()) return;
 
-    const payload = buildPayload();
-    const feePayload = buildFeePayload(payload);
+    const isBatch = mode !== 'edit' && lines.length > 1;
+    const payload = isBatch ? buildBatchPayload() : buildSinglePayload();
+    const feePayload = isBatch ? null : buildFeePayload(payload);
     if (payload.currency !== 'BDT' && payload.rate === 1) {
       if (!window.confirm('The rate for ' + payload.currency + ' is 1. Is that correct?')) return;
     }
@@ -858,7 +1358,7 @@ const EntryForm = (function () {
     try {
       if (mode === 'edit-offline') {
         if (Queue.updatePayload) {
-          await Queue.updatePayload(entryId, payload);
+          await Queue.updatePayload(offlineKey || entryId, payload);
         }
         flashSaveSuccess('✓ Saved!');
         Ui.toast('Offline entry updated \u2713');
@@ -871,11 +1371,7 @@ const EntryForm = (function () {
           return;
         }
         const upd = await Api.call('updateEntry', payload);
-        if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets', 'reminders']);
-        if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
-        if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
-        if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
-        if (window.BudgetView) BudgetView.invalidate();
+        invalidateAfterSave();
         if (typeof CategoryLimits !== 'undefined') CategoryLimits.checkAfterSave(payload);
         if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
         flashSaveSuccess('✓ Updated!');
@@ -888,6 +1384,34 @@ const EntryForm = (function () {
         await saveOffline(payload, !Api.getToken(), feePayload);
         return;
       }
+
+      if (isBatch) {
+        const res = await Api.call('addEntryBatch', payload);
+        const savedRows = Array.isArray(res.entries) ? res.entries : [];
+        if (res.duplicate && !sameBatch(payload, savedRows)) {
+          invalidateAfterSave();
+          $('entry-msg').textContent = 'An earlier try was already saved with different values. Check the Entries tab, then retype.';
+          batchRequestId = newBatchId();
+          return;
+        }
+        invalidateAfterSave();
+        if (typeof CategoryLimits !== 'undefined' && !res.duplicate) {
+          CategoryLimits.checkAfterSave(payload);
+        }
+        if (!res.duplicate && window.NotificationsManager && NotificationsManager.refreshPlans) {
+          NotificationsManager.refreshPlans(true);
+        }
+        const totalBdt = savedRows.reduce(function (s, r) { return s + (Number(r.amountBdt) || 0); }, 0);
+        const count = savedRows.length || payload.lines.length;
+        flashSaveSuccess('✓ Saved!');
+        Ui.toast(res.duplicate
+          ? 'Already saved (' + count + ' entries)'
+          : 'Saved ' + count + ' entries: \u09F3 ' + Ui.money(totalBdt));
+        resetFields();
+        if (lines[0]) lines[0].amtEl.focus();
+        return;
+      }
+
       const res = await Api.call('addEntry', payload);
       if (res.duplicate && !sameEntry(payload, res.entry)) {
         $('entry-msg').textContent = 'An earlier try was already saved with different values. Check the Entries tab, then retype.';
@@ -899,11 +1423,7 @@ const EntryForm = (function () {
       if (feePayload) {
         feeRes = await Api.call('addEntry', feePayload);
       }
-      if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets', 'reminders']);
-      if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
-      if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
-      if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
-      if (window.BudgetView) BudgetView.invalidate();
+      invalidateAfterSave();
       if (typeof CategoryLimits !== 'undefined' && !res.duplicate) {
         CategoryLimits.checkAfterSave(payload);
       }
@@ -925,11 +1445,12 @@ const EntryForm = (function () {
       if (linked) {
         if (window.BudgetView && BudgetView.setSubTab) BudgetView.setSubTab('budgets');
         gotoView('budget');
-      } else {
-        $('f-amount').focus();
+      } else if (lines[0]) {
+        lines[0].amtEl.focus();
       }
     } catch (e) {
-      const field = e.details && e.details.field;
+      const details = e.details || {};
+      const field = details.field;
       if (mode !== 'edit' && (e.code === 'NETWORK' || e.code === 'UNAUTHORIZED')) {
         if (mainSaved && feePayload) {
           await saveOffline(feePayload, false, null);
@@ -938,8 +1459,17 @@ const EntryForm = (function () {
         }
         return;
       }
-      if (e.code === 'VALIDATION' && FIELDS.indexOf(field) !== -1) {
-        setFieldError(field, e.message);
+      if (e.code === 'VALIDATION') {
+        if (Array.isArray(details.lineErrors) && details.lineErrors.length) {
+          applyLineErrors(details.lineErrors);
+          $('entry-msg').textContent = e.message || 'Fix highlighted lines.';
+        } else if (field && (HEADER_FIELDS.indexOf(field) !== -1)) {
+          setFieldError(field, e.message);
+        } else if (field && SINGLE_LINE_FIELDS.indexOf(field) !== -1 && lines.length === 1) {
+          setLineError(0, field, e.message);
+        } else {
+          $('entry-msg').textContent = e.message;
+        }
       } else if (e.code === 'NETWORK') {
         $('entry-msg').textContent = 'No connection. Nothing was lost: fix the connection and tap Save again.';
       } else {
@@ -954,18 +1484,22 @@ const EntryForm = (function () {
 
   /** Forgets loaded data and typed values (used when locking). */
   function clear() {
+    loadSeq++;
+    planLoadSeq++;
+    loadPromise = null;
+    if (activeEntryLoad) activeEntryLoad.clear();
+    activeEntryLoad = null;
     lists = null;
     planGroups = [];
     mode = 'add';
+    offlineKey = '';
     legacyOriginalInst = '';
     clearPlan();
     refreshPlanChoices();
+    trimToSingleLine();
     $('form-entry').reset();
     setType('Expense');
-    $('f-date').value = todayLocal();
-    if (amountCalc) amountCalc.updateLive();
-    if (feeCalc) feeCalc.updateLive();
-    clearErrors();
+    resetFields();
     applyMode();
   }
 
@@ -975,29 +1509,28 @@ const EntryForm = (function () {
     inited = true;
     try { localStorage.removeItem('ft_plan_choices'); } catch (e) { /* storage blocked */ }
     entryId = newId();
+    batchRequestId = newBatchId();
+    addLine(null, { keepExtras: true });
+
     $('f-date').value = todayLocal();
     $('f-date').max = todayLocal();
-    document.querySelectorAll('.seg-btn').forEach(function (b) {
+    document.querySelectorAll('#seg-type .seg-btn').forEach(function (b) {
       b.addEventListener('click', function () { setType(b.dataset.type); });
     });
     $('f-currency').addEventListener('change', onCurrencyChange);
-    if (window.Calc) {
-      amountCalc = Calc.attach($('f-amount'), {
-        errorEl: document.querySelector('.ferr[data-for="amount"]'),
-        positiveMsg: 'Enter an amount greater than zero.',
-        onValueChange: updatePreview
-      });
-      if ($('f-fee')) {
-        feeCalc = Calc.attach($('f-fee'), {
-          errorEl: document.querySelector('.ferr[data-for="fee"]'),
-          allowEmpty: true,
-          allowZero: true
-        });
-      }
-    } else {
-      $('f-amount').addEventListener('input', updatePreview);
-    }
     $('f-rate').addEventListener('input', updatePreview);
+    if ($('btn-add-line')) {
+      $('btn-add-line').addEventListener('click', function () {
+        addLine(null, { focus: true });
+      });
+    }
+    if (window.Calc && $('f-fee')) {
+      feeCalc = Calc.attach($('f-fee'), {
+        errorEl: document.querySelector('.ferr[data-for="fee"]'),
+        allowEmpty: true,
+        allowZero: true
+      });
+    }
     if ($('f-plan')) $('f-plan').addEventListener('change', onPlanSelect);
     $('form-entry').addEventListener('submit', onSubmit);
     $('btn-cancel-edit').addEventListener('click', cancelEdit);
@@ -1016,7 +1549,7 @@ const EntryForm = (function () {
       refreshPlanChoices();
       applyMode();
     });
-    applyMode();
+    syncLinesUI();
     watchShell();
   }
 

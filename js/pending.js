@@ -26,10 +26,21 @@ const PendingView = (function () {
     return b;
   }
 
-  /** One-line summary of an entry: "Expense · 12.34 BDT · 2026-11-21 · Food". */
+  /** One-line summary of a single or multi-line waiting entry. */
   function summary(p) {
+    if (window.Queue && Queue.payloadSummary) return Queue.payloadSummary(p, Ui.money);
     const what = p.category || p.institution || '';
     return p.type + ' · ' + Ui.money(p.amount) + ' ' + p.currency + ' · ' + p.date + (what ? ' · ' + what : '');
+  }
+
+  /** First short preview text across single or batch lines. */
+  function detailsPreview(p) {
+    if (!p) return '';
+    if (Array.isArray(p.lines)) {
+      const filled = p.lines.map(function (l) { return l && l.details ? String(l.details).trim() : ''; }).filter(Boolean);
+      return filled.join(' · ');
+    }
+    return p.details || '';
   }
 
   /** Builds the card row for one waiting entry. */
@@ -45,7 +56,8 @@ const PendingView = (function () {
       return r;
     }
     main.appendChild(el('div', 'pending-title', summary(p)));
-    if (p.details) main.appendChild(el('div', 'pending-sub', p.details));
+    const detText = detailsPreview(p);
+    if (detText) main.appendChild(el('div', 'pending-sub', detText));
     if (item.status === 'rejected') {
       main.appendChild(el('div', 'pending-state bad', 'Not accepted: ' + item.error));
     } else if (item.hold) {
@@ -84,7 +96,7 @@ const PendingView = (function () {
   /** Opens a rejected entry in the Add form so it can be corrected. */
   async function fix(item) {
     await Queue.remove(item.entryId);
-    EntryForm.loadDraft(item.payload);
+    EntryForm.loadDraft(item.payload, item.lineErrors, item.error);
   }
 
   /** Releases a held entry so it can be sent, then sends it. */
@@ -129,9 +141,13 @@ const PendingView = (function () {
     if (subSummary) {
       let totalBdt = 0;
       items.forEach(function (i) {
-        const amt = Number(i.payload.amount) || 0;
-        const rate = Number(i.payload.rate) || 1;
-        totalBdt += (i.payload.currency === 'BDT' ? amt : amt * rate);
+        if (window.Queue && Queue.payloadBdt) {
+          totalBdt += Queue.payloadBdt(i.payload);
+        } else {
+          const amt = Number(i.payload.amount) || 0;
+          const rate = Number(i.payload.rate) || 1;
+          totalBdt += (i.payload.currency === 'BDT' ? amt : amt * rate);
+        }
       });
       subSummary.textContent = items.length + (items.length === 1 ? ' entry' : ' entries') +
         ' waiting \u00B7 Total ~ \u09F3 ' + Ui.money(totalBdt);

@@ -13,6 +13,7 @@ const DebtsView = (function () {
   let totals = null;
   let filterMode = 'all';     // 'all' | 'Borrowed' | 'Lent' | 'open'
   let loadSeq = 0;
+  let activeDebtLoad = null;
   let wired = false;
   let formDef = null;
   let formBusy = false;
@@ -534,18 +535,48 @@ const DebtsView = (function () {
     });
   }
 
+  function beginDebtLoad(cached, retry) {
+    if (activeDebtLoad) activeDebtLoad.clear();
+    const summary = $('db-summary');
+    if (summary) summary.hidden = false;
+    activeDebtLoad = Ui.loadState([summary, $('db-list')], {
+      cached: cached,
+      skeleton: ['budget-summary', 'list'],
+      statusTarget: $('db-list'),
+      retry: retry
+    });
+    return activeDebtLoad;
+  }
+
   async function reload(force) {
     const my = ++loadSeq;
     const hasStore = typeof AppStore !== 'undefined';
-    if (hasStore) await AppStore.waitBootstrap();
-    if (my !== loadSeq) return;
+    let loading = null;
+    let hasCachedData = false;
+    const retry = function () { reload(true); };
     const applyRes = function (res) {
+      if (my !== loadSeq) return;
       debts = Array.isArray(res && res.debts) ? res.debts : [];
       totals = (res && res.totals) || null;
+      if ($('db-summary')) $('db-summary').hidden = false;
       render();
       renderDashCard();
+      if (!navigator.onLine) loading.offline();
+      else loading.clear();
+      if (activeDebtLoad === loading) activeDebtLoad = null;
     };
     try {
+      const cachedBeforeBootstrap = hasStore && AppStore.has('debts');
+      hasCachedData = cachedBeforeBootstrap;
+      loading = beginDebtLoad(cachedBeforeBootstrap, retry);
+      if (hasStore) await AppStore.waitBootstrap();
+      if (my !== loadSeq) return;
+      const cached = hasStore && AppStore.has('debts');
+      hasCachedData = cached;
+      if (!cachedBeforeBootstrap && cached) {
+        loading.clear();
+        loading = beginDebtLoad(true, retry);
+      }
       const res = hasStore
         ? await AppStore.getDebts({
             force: !!force,
@@ -556,10 +587,10 @@ const DebtsView = (function () {
       applyRes(res);
     } catch (e) {
       if (my !== loadSeq) return;
-      debts = [];
-      totals = null;
-      render();
-      renderDashCard();
+      if (!loading) loading = beginDebtLoad(false, retry);
+      if (!navigator.onLine) loading.offline();
+      else loading.fail(retry);
+      if (!hasCachedData && $('db-summary')) $('db-summary').hidden = true;
     }
   }
 
@@ -576,6 +607,8 @@ const DebtsView = (function () {
     debts = [];
     totals = null;
     loadSeq++;
+    if (activeDebtLoad) activeDebtLoad.clear();
+    activeDebtLoad = null;
     if ($('db-list')) $('db-list').textContent = '';
     if ($('db-summary')) $('db-summary').textContent = '';
     if ($('dash-debts-body')) $('dash-debts-body').textContent = '';

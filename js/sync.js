@@ -30,13 +30,19 @@ const Sync = (function () {
       for (let k = 0; k < items.length; k++) {
         const item = items[k];
         try {
-          await Api.call('addEntry', item.payload);
+          const isBatch = Array.isArray(item.payload && item.payload.lines);
+          await Api.call(isBatch ? 'addEntryBatch' : 'addEntry', item.payload);
           await Queue.remove(item.entryId);
           sent++;
         } catch (e) {
           if (REJECT_CODES.indexOf(e.code) !== -1) {
             item.status = 'rejected';
             item.error = e.message;
+            if (e.details && Array.isArray(e.details.lineErrors)) {
+              item.lineErrors = e.details.lineErrors;
+            } else {
+              delete item.lineErrors;
+            }
             await Queue.put(item);
             continue;
           }
@@ -52,6 +58,7 @@ const Sync = (function () {
       Ui.toast(sent === 1 ? '1 waiting entry sent \u2713' : sent + ' waiting entries sent \u2713');
       if (window.AppStore) AppStore.invalidate(['entries', 'reports', 'balances', 'limits', 'budgets', 'reminders']);
       if (window.NotificationsManager && NotificationsManager.refreshPlans) NotificationsManager.refreshPlans(true);
+      if (typeof CategoryLimits !== 'undefined' && CategoryLimits.refreshBell) CategoryLimits.refreshBell(true);
       if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
       if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
       if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();

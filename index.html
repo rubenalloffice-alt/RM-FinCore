@@ -22,51 +22,65 @@
 
   <!-- First-run screen: the user pastes the server URL once -->
   <section id="screen-setup" class="screen center" hidden>
-    <div class="card auth-card">
-      <div class="auth-brand">
-        <img class="auth-logo-img" src="icons/logo.png" alt="RM FinCore Logo">
-        <h1 class="auth-brand-title"><span class="bw-dark">R</span><span class="bw-teal">M</span> <span class="bw-dark">Fin</span><span class="bw-teal">Core</span></h1>
-        <p class="auth-brand-sub">Your Money. One Clear View.</p>
+    <div class="auth-wrap">
+      <div class="card auth-card">
+        <div class="auth-brand">
+          <img class="auth-logo-img" src="icons/logo.png" alt="RM FinCore Logo">
+          <h1 class="auth-brand-title"><span class="bw-dark">R</span><span class="bw-teal">M</span> <span class="bw-dark">Fin</span><span class="bw-teal">Core</span></h1>
+          <p class="auth-brand-sub">Your Money. One Clear View.</p>
+        </div>
+        <h2>Connect Backend</h2>
+        <p class="muted small">Paste your private Google Apps Script server address. It is saved only on this device.</p>
+        <form id="form-setup" autocomplete="off">
+          <label for="input-url">Server URL</label>
+          <input id="input-url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" required>
+          <p id="setup-msg" class="msg" role="alert"></p>
+          <button class="btn primary" type="submit">Connect &amp; Continue</button>
+        </form>
       </div>
-      <h2>Connect Backend</h2>
-      <p class="muted small">Paste your private Google Apps Script server address. It is saved only on this device.</p>
-      <form id="form-setup" autocomplete="off">
-        <label for="input-url">Server URL</label>
-        <input id="input-url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec" required>
-        <p id="setup-msg" class="msg" role="alert"></p>
-        <button class="btn primary" type="submit">Connect &amp; Continue</button>
-      </form>
+      <div class="auth-meta">
+        <span id="setup-version" class="auth-version"></span>
+      </div>
     </div>
   </section>
 
   <!-- PIN screen -->
   <section id="screen-login" class="screen center" hidden>
-    <div class="card auth-card">
-      <div class="auth-brand">
-        <img class="auth-logo-img" src="icons/logo.png" alt="RM FinCore Logo">
-        <h1 class="auth-brand-title"><span class="bw-dark">R</span><span class="bw-teal">M</span> <span class="bw-dark">Fin</span><span class="bw-teal">Core</span></h1>
-        <p class="auth-brand-sub">Your Money. One Clear View.</p>
+    <div class="auth-wrap">
+      <div class="card auth-card">
+        <div class="auth-brand">
+          <img class="auth-logo-img" src="icons/logo.png" alt="RM FinCore Logo">
+          <h1 class="auth-brand-title"><span class="bw-dark">R</span><span class="bw-teal">M</span> <span class="bw-dark">Fin</span><span class="bw-teal">Core</span></h1>
+          <p class="auth-brand-sub">Your Money. One Clear View.</p>
+        </div>
+        <h2>Secure Unlock</h2>
+        <p class="muted small">Enter your security PIN to unlock your financial records.</p>
+        <form id="form-login" autocomplete="off">
+          <label for="input-pin">Security PIN</label>
+          <div class="pin-row">
+            <input id="input-pin" type="password" autocomplete="current-password" minlength="8" maxlength="64" placeholder="Enter PIN..." required>
+            <button type="button" id="btn-showpin" class="btn ghost" aria-label="Show or hide PIN">Show</button>
+          </div>
+          <p id="login-msg" class="msg" role="alert"></p>
+          <button id="btn-login" class="btn primary" type="submit">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:6px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span>Log In</span>
+          </button>
+          <div class="auth-aux-links">
+            <button type="button" id="btn-to-recovery" class="btn-link">Forgot PIN?</button>
+          </div>
+        </form>
+        <div id="guest-box" class="guest-note" hidden>
+          <p class="muted small">No internet? You can still note down an entry. It waits on this device and is sent only after you unlock with your PIN.</p>
+          <button id="btn-guest" class="btn ghost small" type="button">Add entries offline</button>
+        </div>
       </div>
-      <h2>Secure Unlock</h2>
-      <p class="muted small">Enter your security PIN to unlock your financial records.</p>
-      <form id="form-login" autocomplete="off">
-        <label for="input-pin">Security PIN</label>
-        <div class="pin-row">
-          <input id="input-pin" type="password" autocomplete="current-password" minlength="8" maxlength="64" placeholder="Enter PIN..." required>
-          <button type="button" id="btn-showpin" class="btn ghost" aria-label="Show or hide PIN">Show</button>
-        </div>
-        <p id="login-msg" class="msg" role="alert"></p>
-        <button id="btn-login" class="btn primary" type="submit">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:6px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>Log In</span>
+      <div class="auth-meta">
+        <button id="login-status" class="login-status is-checking" type="button" aria-live="polite" title="Tap to re-check server reachability">
+          <span id="login-status-dot" class="status-dot" aria-hidden="true"></span>
+          <span id="login-status-text">Checking...</span>
         </button>
-        <div class="auth-aux-links">
-          <button type="button" id="btn-to-recovery" class="btn-link">Forgot PIN?</button>
-        </div>
-      </form>
-      <div id="guest-box" class="guest-note" hidden>
-        <p class="muted small">No internet? You can still note down an entry. It waits on this device and is sent only after you unlock with your PIN.</p>
-        <button id="btn-guest" class="btn ghost small" type="button">Add entries offline</button>
+        <span id="login-version" class="auth-version"></span>
       </div>
     </div>
   </section>
@@ -424,10 +438,10 @@
               <input id="f-date" type="date">
               <p class="ferr" data-for="date"></p>
             </div>
-            <div class="field">
-              <label for="f-amount">Amount</label>
-              <input id="f-amount" type="text" inputmode="decimal" placeholder="0.00">
-              <p class="ferr" data-for="amount"></p>
+            <div class="field" id="field-institution">
+              <label for="f-institution" id="lbl-institution">Account</label>
+              <select id="f-institution"></select>
+              <p class="ferr" data-for="institution"></p>
             </div>
           </div>
 
@@ -445,17 +459,15 @@
           </div>
           <p id="bdt-preview" class="preview" hidden></p>
 
-          <div class="field" id="field-category">
-            <label for="f-category">Category</label>
-            <select id="f-category"></select>
-            <p class="ferr" data-for="category"></p>
-          </div>
+          <div id="entry-lines" class="entry-lines"></div>
+          <p class="ferr" data-for="lines"></p>
 
-          <div class="field" id="field-institution">
-            <label for="f-institution" id="lbl-institution">Account</label>
-            <select id="f-institution"></select>
-            <p class="ferr" data-for="institution"></p>
+          <div id="entry-line-bar" class="entry-line-bar">
+            <button id="btn-add-line" class="btn ghost small" type="button">+ Add line</button>
+            <span id="entry-line-limit-hint" class="muted small" hidden>Maximum 20 lines per entry.</span>
+            <span id="entry-batch-total" class="entry-batch-total" hidden></span>
           </div>
+          <p id="entry-multi-line-hint" class="muted small" hidden>Charge/fee and plan link are only for single-line entries.</p>
 
           <div class="field" id="field-plan" hidden>
             <label for="f-plan">Link to Budget Plan (optional)</label>
@@ -475,12 +487,6 @@
               <select id="f-fee-cat"></select>
               <p class="ferr" data-for="feeCategory"></p>
             </div>
-          </div>
-
-          <div class="field">
-            <label for="f-details">Details</label>
-            <textarea id="f-details" rows="4" maxlength="5000" placeholder="Where, why, who..."></textarea>
-            <p class="ferr" data-for="details"></p>
           </div>
 
           <p id="entry-msg" class="msg" role="alert"></p>
@@ -773,6 +779,7 @@
         <div class="card">
           <h3>Security &amp; Connection</h3>
           <p class="muted" id="about-text">Checking server...</p>
+          <p id="about-version-warn" class="msg warn" role="status" hidden></p>
           <div class="row">
             <button id="btn-lock" class="btn primary" type="button">Log Out</button>
             <button id="btn-signout-all" class="btn ghost" type="button">Sign out everywhere</button>
