@@ -1,21 +1,21 @@
 /**
  * The Add/Edit Entry form: loads the dropdown lists, adapts the fields to
- * the entry type, supports 1..20 repeatable lines under one shared header
- * (Date, Account, Type, Currency, Rate), shows live Calc / BDT totals, and
- * saves either as a single entry (addEntry / updateEntry) or an atomic batch
- * (addEntryBatch).
+ * the entry type (Income, Expense, Add Money, Transfer), supports 1..20
+ * repeatable lines under one shared header, shows live Calc / BDT totals,
+ * and saves single entries (addEntry / updateEntry), atomic batches
+ * (addEntryBatch), or transfers (addTransfer).
  *
- * The same client-generated entryId / batchRequestId is reused across retries
- * of the same submission so lost-connection retries never create duplicates.
- * Offline: a multi-line entry is saved as ONE Queue item keyed by requestId
- * and sent later as addEntryBatch by Sync.
+ * The same client-generated entryId / batchRequestId / transferRequestId is
+ * reused across retries of the same submission so lost-connection retries
+ * never create duplicates. Offline: a multi-line or transfer entry is saved
+ * as ONE Queue item keyed by requestId and sent later by Sync.
  */
 const EntryForm = (function () {
 
   const $ = function (id) { return document.getElementById(id); };
   const NO_CAT_TYPES = ['Add Money', 'Deposit', 'Withdrawal'];
   const LEGACY_TYPES = ['Deposit', 'Withdrawal'];
-  const HEADER_FIELDS = ['date', 'currency', 'rate', 'institution', 'planId', 'fee', 'feeCategory', 'lines'];
+  const HEADER_FIELDS = ['date', 'currency', 'rate', 'institution', 'fromAccount', 'toAccount', 'note', 'planId', 'fee', 'feeCategory', 'lines'];
   const SINGLE_LINE_FIELDS = ['category', 'amount', 'details'];
   const MAX_LINES = 20;
   const MAX_DETAILS = 5000;
@@ -29,6 +29,8 @@ const EntryForm = (function () {
   let mode = 'add';            // 'add', 'edit', or 'edit-offline'
   let entryId = '';            // client id for 1-line submission
   let batchRequestId = '';     // alphanumeric 8-40 char requestId for 2..20 line submission
+  let transferRequestId = '';  // alphanumeric 8-40 char requestId for addTransfer submission
+  let transferFeeOpen = false; // whether optional Transfer fee controls are shown
   let offlineKey = '';         // IndexedDB key while editing an existing offline queue item
   let planId = '';             // plan item this entry is linked to ('' = none)
   let planTitle = '';          // its name, for the banner
@@ -38,7 +40,8 @@ const EntryForm = (function () {
   let loadSeq = 0;             // monotonic counter preventing stale list overwrites
   let planLoadSeq = 0;
   let activeEntryLoad = null;
-  let feeCalc = null;          // Calc controller on #f-fee
+  let tAmtCalc = null;         // Calc controller on #t-amount
+  let tFeeCalc = null;         // Calc controller on #t-fee
   let nextLineUid = 1;         // unique per-row DOM suffix for non-zero lines
   const lines = [];            // [{ uid, rowEl, headEl, headTitleEl, removeBtn, catWrap, catLabelEl, catEl, catErrEl, amtWrap, amtLabelEl, amtEl, amtErrEl, detWrap, detLabelEl, detEl, detErrEl, calc }]
 
@@ -59,6 +62,11 @@ const EntryForm = (function () {
   /** Makes a new batch requestId (letters and digits only, 25 chars, matches ^[A-Za-z0-9]{8,40}$). */
   function newBatchId() {
     return 'b' + randomHex(12);
+  }
+
+  /** Makes a new transfer requestId (letters and digits only, 25 chars, matches ^[A-Za-z0-9]{8,40}$). */
+  function newTransferId() {
+    return 'r' + randomHex(12);
   }
 
   /** Today's date on this device as yyyy-mm-dd. */
@@ -98,9 +106,15 @@ const EntryForm = (function () {
     return n;
   }
 
-  /** Shows or clears the error text under one header/single-line field. */
+  /** Shows or clears the error text under one header/Transfer field. */
   function setFieldError(field, text) {
-    const el = document.querySelector('.ferr[data-for="' + field + '"]');
+    let el = null;
+    if (type === 'Transfer') {
+      el = document.querySelector('#transfer-fields .ferr[data-for="' + field + '"]') ||
+        document.querySelector('#form-entry .ferr[data-for="' + field + '"]');
+    } else {
+      el = document.querySelector('#form-entry .ferr[data-for="' + field + '"]');
+    }
     if (el) el.textContent = text || '';
   }
 
@@ -113,15 +127,22 @@ const EntryForm = (function () {
     else if (field === 'details') line.detErrEl.textContent = text || '';
   }
 
-  /** Clears every header and line field error plus the general message. */
+  /** Clears every header, Transfer, and line field error plus the general message. */
   function clearErrors() {
     HEADER_FIELDS.concat(SINGLE_LINE_FIELDS).forEach(function (f) { setFieldError(f, ''); });
+    document.querySelectorAll('#transfer-fields .ferr, #form-entry > .grid2 .ferr, #field-currency-row .ferr, #field-plan .ferr').forEach(function (el) {
+      el.textContent = '';
+    });
     lines.forEach(function (l) {
       l.catErrEl.textContent = '';
       l.amtErrEl.textContent = '';
       l.detErrEl.textContent = '';
     });
-    $('entry-msg').textContent = '';
+    const entryMsg = $('entry-msg');
+    if (entryMsg) {
+      entryMsg.className = 'msg';
+      entryMsg.textContent = '';
+    }
   }
 
   /** Replaces the options of a select element. */
@@ -282,28 +303,24 @@ const EntryForm = (function () {
       line.detErrEl.dataset.for = isFirst ? 'details' : ('line-det-' + i);
     });
 
+    const isTransfer = type === 'Transfer';
     const lineBar = $('entry-line-bar');
-    if (lineBar) lineBar.hidden = mode === 'edit' || !!legacyType;
+    if (lineBar) lineBar.hidden = isTransfer || mode === 'edit' || !!legacyType;
     const addBtn = $('btn-add-line');
     if (addBtn) addBtn.disabled = lines.length >= MAX_LINES;
     const limitHint = $('entry-line-limit-hint');
     if (limitHint) limitHint.hidden = lines.length < MAX_LINES;
     const multiLineHint = $('entry-multi-line-hint');
-    if (multiLineHint) multiLineHint.hidden = !isMulti || mode === 'edit' || !!legacyType;
+    if (multiLineHint) multiLineHint.hidden = isTransfer || !isMulti || mode === 'edit' || !!legacyType;
 
     applyMode();
     updatePreview();
   }
 
-  /** Clears fee and plan controls when expanding from 1 line to 2+ lines. */
+  /** Clears plan controls when expanding from 1 line to 2+ lines. */
   function clearSingleLineExtras() {
     clearPlan();
-    if ($('f-fee')) $('f-fee').value = '';
-    if (feeCalc) feeCalc.updateLive();
-    refreshFeeCategories();
     setFieldError('planId', '');
-    setFieldError('fee', '');
-    setFieldError('feeCategory', '');
   }
 
   /** Appends one line (up to MAX_LINES = 20) and optionally moves focus to its first input. */
@@ -364,6 +381,7 @@ const EntryForm = (function () {
   function saveLabel() {
     if (mode === 'edit') return 'Update entry';
     if (mode === 'edit-offline') return 'Save changes';
+    if (type === 'Transfer') return 'Save transfer';
     return 'Save entry';
   }
 
@@ -373,11 +391,11 @@ const EntryForm = (function () {
 
   function refreshPlanVisibility() {
     const offlineRestricted = isOfflinePlanRestricted();
-    const multiHide = lines.length > 1;
+    const hidePlan = type === 'Transfer' || lines.length > 1;
     const wrap = $('field-plan');
     const sel = $('f-plan');
     const offlineMsg = $('plan-offline-msg');
-    if (multiHide) {
+    if (hidePlan) {
       if (wrap) wrap.hidden = true;
       if (offlineMsg) offlineMsg.hidden = true;
       return;
@@ -392,7 +410,7 @@ const EntryForm = (function () {
     }
   }
 
-  /** Updates the title, the save button, fee/plan visibility, and the cancel button for the mode. */
+  /** Updates the title, the save button, plan visibility, and the cancel button for the mode. */
   function applyMode() {
     if (mode === 'edit') {
       $('form-title').textContent = 'Edit entry';
@@ -409,29 +427,111 @@ const EntryForm = (function () {
       $('btn-cancel-edit').hidden = true;
       if ($('btn-discard-offline')) $('btn-discard-offline').hidden = true;
     }
-    const feeGroup = $('field-fee-group');
-    if (feeGroup) feeGroup.hidden = mode !== 'add' || lines.length > 1;
+    const transferBtn = document.querySelector('#seg-type .seg-btn[data-type="Transfer"]');
+    if (transferBtn) transferBtn.disabled = mode === 'edit';
     $('btn-save').textContent = saveLabel();
     refreshPlanVisibility();
   }
 
-  /** Picks default Expense category for G2 Charge / Fee. */
-  function defaultFeeCategory(expCats) {
-    const preferred = expCats.filter(function (c) { return /fee|charge|bank|service/i.test(c.label); })[0];
-    if (preferred) return preferred.value;
-    const other = expCats.filter(function (c) { return c.value === 'Other Expense'; })[0];
-    return other ? other.value : (expCats[0] ? expCats[0].value : '');
+  /** Mutually disables the chosen From/To account option in the counterpart select (Q2). */
+  function syncTransferAccountLocks() {
+    const fromSel = $('t-from');
+    const toSel = $('t-to');
+    if (!fromSel || !toSel) return;
+    const fromVal = fromSel.value;
+    const toVal = toSel.value;
+    Array.prototype.forEach.call(toSel.options, function (opt) {
+      opt.disabled = !!(opt.value && fromVal && opt.value === fromVal);
+    });
+    Array.prototype.forEach.call(fromSel.options, function (opt) {
+      opt.disabled = !!(opt.value && toVal && opt.value === toVal);
+    });
   }
 
-  /** Fills the G2 Fee category dropdown with active Expense categories. */
-  function refreshFeeCategories() {
-    const sel = $('f-fee-cat');
-    if (!sel || !lists) return;
-    const expCats = lists.categories
-      .filter(function (c) { return c.type === 'Expense'; })
-      .map(function (c) { return { value: c.name, label: c.name }; });
-    fillSelect(sel, expCats, expCats.length ? null : 'None');
-    if (expCats.length) sel.value = defaultFeeCategory(expCats);
+  /** Shows or hides the optional Transfer fee inputs; closing clears fee values cleanly. */
+  function setTransferFeeOpen(open) {
+    transferFeeOpen = !!open;
+    const grp = $('transfer-fee-group');
+    const btn = $('btn-toggle-fee');
+    if (grp) grp.hidden = !transferFeeOpen;
+    if (btn) btn.textContent = transferFeeOpen ? 'Remove fee' : '+ Add fee';
+    if (!transferFeeOpen) {
+      if ($('t-fee')) $('t-fee').value = '';
+      if (tFeeCalc) tFeeCalc.updateLive();
+      if ($('t-fee-cat')) $('t-fee-cat').value = '';
+      setFieldError('fee', '');
+      setFieldError('feeCategory', '');
+    }
+    updateTransferPreview();
+  }
+
+  /** Populates Transfer account and fee category dropdowns (#t-fee-cat starts empty per Q1). */
+  function populateTransferDropdowns(opts) {
+    if (!lists) return;
+    const reset = !!(opts && opts.reset);
+    const fromSel = $('t-from');
+    const toSel = $('t-to');
+    const feeCatSel = $('t-fee-cat');
+    const insts = lists.institutions.map(function (i) { return { value: i.name, label: i.name }; });
+    const prevFrom = !reset && fromSel ? fromSel.value : '';
+    const prevTo = !reset && toSel ? toSel.value : '';
+    const prevFeeCat = !reset && feeCatSel ? feeCatSel.value : '';
+
+    if (fromSel) {
+      fillSelect(fromSel, insts, 'Choose an account');
+      if (prevFrom && insts.some(function (o) { return o.value === prevFrom; })) {
+        fromSel.value = prevFrom;
+      } else if (mode === 'add') {
+        fromSel.value = defaultAccountName();
+      }
+    }
+    if (toSel) {
+      fillSelect(toSel, insts, 'Choose an account');
+      if (prevTo && insts.some(function (o) { return o.value === prevTo; })) {
+        toSel.value = prevTo;
+      } else {
+        toSel.value = '';
+      }
+    }
+    syncTransferAccountLocks();
+
+    if (feeCatSel) {
+      const expCats = lists.categories
+        .filter(function (c) { return c.type === 'Expense'; })
+        .map(function (c) { return { value: c.name, label: c.name }; });
+      fillSelect(feeCatSel, expCats, 'Choose a category');
+      if (prevFeeCat && expCats.some(function (o) { return o.value === prevFeeCat; })) {
+        feeCatSel.value = prevFeeCat;
+      } else {
+        feeCatSel.value = '';
+      }
+    }
+  }
+
+  /** Updates the live Transfer balance-effect preview (#transfer-preview). */
+  function updateTransferPreview() {
+    const el = $('transfer-preview');
+    if (!el) return;
+    if (type !== 'Transfer') {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    const amt = $('t-amount') ? parseNumber($('t-amount').value) : NaN;
+    const feeRaw = transferFeeOpen && $('t-fee') ? $('t-fee').value.trim() : '';
+    const fee = feeRaw ? parseNumber(feeRaw) : 0;
+    if (!(amt > 0) || (feeRaw && (!isFinite(fee) || fee < 0))) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    const fromName = ($('t-from') && $('t-from').value) || 'From';
+    const toName = ($('t-to') && $('t-to').value) || 'To';
+    const outTotal = Math.round((amt + (fee > 0 ? fee : 0)) * 100) / 100;
+    el.textContent = fromName + ': -\u09F3 ' + Ui.money(outTotal) +
+      (fee > 0 ? ' (incl. fee)' : '') +
+      ' \u00B7 ' + toName + ': +\u09F3 ' + Ui.money(amt);
+    el.hidden = false;
   }
 
   /** Returns first active Cash-type account name, falling back to first active account. */
@@ -471,6 +571,7 @@ const EntryForm = (function () {
     } else if (mode === 'add') {
       instSel.value = defaultAccountName();
     }
+    populateTransferDropdowns();
     refreshPlanChoices();
   }
 
@@ -479,7 +580,7 @@ const EntryForm = (function () {
     const wrap = $('field-plan');
     const sel = $('f-plan');
     if (!wrap || !sel) return;
-    if (lines.length > 1) {
+    if (type === 'Transfer' || lines.length > 1) {
       sel.textContent = '';
       wrap.hidden = true;
       refreshPlanVisibility();
@@ -582,18 +683,31 @@ const EntryForm = (function () {
     onCurrencyChange();
   }
 
+  /** Shows inline rate=1 confirmation only for non-Transfer foreign-currency rate === 1. */
+  function syncRateConfirm() {
+    const box = $('field-rate-confirm');
+    const chk = $('f-rate-confirm');
+    const code = $('f-currency') ? $('f-currency').value : 'BDT';
+    const rateVal = code !== 'BDT' && $('f-rate') ? parseNumber($('f-rate').value) : NaN;
+    const show = type !== 'Transfer' && code !== 'BDT' && rateVal === 1;
+    if (box) box.hidden = !show;
+    if (!show && chk) chk.checked = false;
+  }
+
   /** Shows the rate field for foreign currencies and pre-fills the last rate. */
   function onCurrencyChange() {
     if (!lists) return;
     const code = $('f-currency').value;
     const foreign = code !== 'BDT';
     $('field-rate').hidden = !foreign;
+    if ($('f-rate-confirm')) $('f-rate-confirm').checked = false;
     if (foreign) {
       const cur = lists.currencies.filter(function (c) { return c.code === code; })[0];
       $('f-rate').value = cur && cur.lastRate ? String(cur.lastRate) : '';
     } else {
       $('f-rate').value = '';
     }
+    syncRateConfirm();
     updatePreview();
   }
 
@@ -609,7 +723,18 @@ const EntryForm = (function () {
 
   /** Updates the foreign-currency "= BDT" preview and multi-line running total bar. */
   function updatePreview() {
+    syncRateConfirm();
     const bdtEl = $('bdt-preview');
+    if (type === 'Transfer') {
+      if (bdtEl) bdtEl.hidden = true;
+      const totalEl = $('entry-batch-total');
+      if (totalEl) {
+        totalEl.hidden = true;
+        totalEl.textContent = '';
+      }
+      updateTransferPreview();
+      return;
+    }
     const code = $('f-currency').value || 'BDT';
     const sumAmt = sumLinesAmount();
     const rate = code === 'BDT' ? 1 : parseNumber($('f-rate').value);
@@ -641,9 +766,11 @@ const EntryForm = (function () {
     }
   }
 
-  /** Switches the entry type and adapts all lines cleanly (supports read-only legacy types). */
+  /** Switches the entry type and adapts all lines cleanly (supports read-only legacy and Transfer). */
   function setType(next) {
+    if (mode === 'edit' && next === 'Transfer') return;
     const isLegacy = LEGACY_TYPES.indexOf(next) !== -1;
+    const isTransfer = next === 'Transfer';
     type = next;
     legacyType = isLegacy ? next : '';
     $('form-entry').dataset.type = type;
@@ -657,6 +784,18 @@ const EntryForm = (function () {
     }
     const hint = $('add-money-hint');
     if (hint) hint.hidden = type !== 'Add Money';
+    const tf = $('transfer-fields');
+    if (tf) tf.hidden = !isTransfer;
+    const instField = $('field-institution');
+    if (instField) instField.hidden = isTransfer;
+    const curRow = $('field-currency-row');
+    if (curRow) curRow.hidden = isTransfer;
+    const linesBox = $('entry-lines');
+    if (linesBox) linesBox.hidden = isTransfer;
+    if (isTransfer) {
+      const bdtEl = $('bdt-preview');
+      if (bdtEl) bdtEl.hidden = true;
+    }
 
     if (!isLegacy) {
       document.querySelectorAll('#seg-type .seg-btn').forEach(function (b) {
@@ -664,14 +803,16 @@ const EntryForm = (function () {
       });
     }
     clearErrors();
-    if (NO_CAT_TYPES.indexOf(type) !== -1) {
+    if (isTransfer || NO_CAT_TYPES.indexOf(type) !== -1) {
       clearPlan();
     } else if (planId) {
       const existing = findPlanInGroups(planId);
       if (existing && existing.type !== type) clearPlan();
     }
     refreshChoices();
+    syncRateConfirm();
     syncLinesUI();
+    updateTransferPreview();
   }
 
   /** Shows or hides the "linked to plan" banner. */
@@ -697,10 +838,6 @@ const EntryForm = (function () {
    * @param {{planId:string,type:string,category:string,institution:string,amount:number,details:string,title?:string}} p
    */
   async function prefillFromPlan(p) {
-    if (p && LEGACY_TYPES.indexOf(p.type) !== -1) {
-      Ui.toast('Savings transfers arrive with the Transfer feature.');
-      return;
-    }
     if (!lists) await load();
     if (!lists) { Ui.toast('Could not load your lists. Try again.', null, 'error'); return; }
     mode = 'add';
@@ -708,6 +845,29 @@ const EntryForm = (function () {
     legacyOriginalInst = '';
     entryId = newId();
     batchRequestId = newBatchId();
+    if (p && (p.type === 'Deposit' || p.type === 'Withdrawal')) {
+      transferRequestId = newTransferId();
+      trimToSingleLine();
+      setType('Transfer');
+      $('f-date').value = todayLocal();
+      populateTransferDropdowns({ reset: true });
+      setTransferFeeOpen(false);
+      if ($('t-from')) $('t-from').value = p.type === 'Withdrawal' ? (p.institution || '') : '';
+      if ($('t-to')) $('t-to').value = p.type === 'Deposit' ? (p.institution || '') : '';
+      syncTransferAccountLocks();
+      if ($('t-amount')) $('t-amount').value = p.amount !== undefined && p.amount !== null ? String(p.amount) : '';
+      if (tAmtCalc) tAmtCalc.updateLive();
+      if ($('t-note')) $('t-note').value = p.title || p.details || '';
+      updateTransferPreview();
+      applyMode();
+      gotoView('add');
+      const entryMsg = $('entry-msg');
+      if (entryMsg) {
+        entryMsg.className = 'msg ok';
+        entryMsg.textContent = 'Check the accounts and amount, then save.';
+      }
+      return;
+    }
     trimToSingleLine();
     setType(p.type);
     $('f-date').value = todayLocal();
@@ -850,7 +1010,6 @@ const EntryForm = (function () {
     lists = projectLists(cached);
     planGroups = [];
     refreshCurrencies();
-    refreshFeeCategories();
     refreshChoices();
     $('entry-msg').textContent = '';
     return true;
@@ -874,7 +1033,6 @@ const EntryForm = (function () {
       lists = next;
       saveListsCache(lists);
       refreshCurrencies();
-      refreshFeeCategories();
       refreshChoices();
       $('entry-msg').textContent = '';
       clearEntryLoad(loading);
@@ -936,8 +1094,12 @@ const EntryForm = (function () {
     if (!$('f-date').value) fail('date', 'Pick a date.', $('f-date'));
     const needAcc = !(legacyType && legacyOriginalInst === '');
     if (needAcc && !$('f-institution').value) fail('institution', 'Choose an account.', $('f-institution'));
-    if ($('f-currency').value !== 'BDT' && !(parseNumber($('f-rate').value) > 0)) {
+    const rateCode = $('f-currency').value;
+    const rateVal = rateCode !== 'BDT' ? parseNumber($('f-rate').value) : 1;
+    if (rateCode !== 'BDT' && !(rateVal > 0)) {
       fail('rate', 'Enter the conversion rate.', $('f-rate'));
+    } else if (rateCode !== 'BDT' && rateVal === 1 && (!$('f-rate-confirm') || !$('f-rate-confirm').checked)) {
+      fail('rate', 'Confirm that the exchange rate is 1.', $('f-rate-confirm'));
     }
 
     if (lines.length < 1 || lines.length > MAX_LINES) {
@@ -970,20 +1132,61 @@ const EntryForm = (function () {
       }
     });
 
-    if (lines.length === 1 && mode === 'add' && $('f-fee')) {
-      if (feeCalc) {
-        const fRes = feeCalc.resolve();
+    if (!ok && firstBadEl && firstBadEl.focus) firstBadEl.focus();
+    return ok;
+  }
+
+  /** Client-side checks for Transfer fields matching backend Validate.transfer. */
+  function validateTransferClient() {
+    clearErrors();
+    let ok = true;
+    let firstBadEl = null;
+    const fail = function (field, text, el) {
+      setFieldError(field, text);
+      if (!firstBadEl && el) firstBadEl = el;
+      ok = false;
+    };
+
+    if (!$('f-date').value) fail('date', 'Pick a date.', $('f-date'));
+    const fromAcc = $('t-from') ? $('t-from').value : '';
+    const toAcc = $('t-to') ? $('t-to').value : '';
+    if (!fromAcc) fail('fromAccount', 'Choose an account.', $('t-from'));
+    if (!toAcc) fail('toAccount', 'Choose an account.', $('t-to'));
+    if (fromAcc && toAcc && fromAcc === toAcc) {
+      fail('toAccount', 'From account and to account must be different.', $('t-to'));
+    }
+
+    if (tAmtCalc) {
+      const aRes = tAmtCalc.resolve();
+      if (!aRes.ok) {
+        if (!firstBadEl) firstBadEl = $('t-amount');
+        ok = false;
+      }
+    } else if (!(parseNumber($('t-amount').value) > 0)) {
+      fail('amount', 'Enter an amount greater than zero.', $('t-amount'));
+    }
+
+    if ($('t-note') && $('t-note').value.length > MAX_DETAILS) {
+      fail('note', 'Note can have at most ' + MAX_DETAILS + ' characters.', $('t-note'));
+    }
+
+    if (transferFeeOpen && $('t-fee')) {
+      if (tFeeCalc) {
+        const fRes = tFeeCalc.resolve();
         if (!fRes.ok) {
-          if (!firstBadEl) firstBadEl = $('f-fee');
+          if (!firstBadEl) firstBadEl = $('t-fee');
           ok = false;
-        } else if (fRes.value > 0 && $('f-fee-cat') && !$('f-fee-cat').value) {
-          fail('feeCategory', 'Choose a fee category.', $('f-fee-cat'));
+        } else if (fRes.value > 0 && $('t-fee-cat') && !$('t-fee-cat').value) {
+          fail('feeCategory', 'Choose a fee category.', $('t-fee-cat'));
         }
       } else {
-        const rawFee = $('f-fee').value.trim();
+        const rawFee = $('t-fee').value.trim();
         if (rawFee !== '') {
-          const feeVal = parseNumber(rawFee);
-          if (!isFinite(feeVal) || feeVal < 0) fail('fee', 'Invalid amount', $('f-fee'));
+          const fv = parseNumber(rawFee);
+          if (!isFinite(fv) || fv < 0) fail('fee', 'Invalid amount', $('t-fee'));
+          else if (fv > 0 && $('t-fee-cat') && !$('t-fee-cat').value) {
+            fail('feeCategory', 'Choose a fee category.', $('t-fee-cat'));
+          }
         }
       }
     }
@@ -1041,30 +1244,27 @@ const EntryForm = (function () {
     return data;
   }
 
-  /** Builds a companion Expense entry payload when G2 Charge / Fee > 0 (1-line add mode only). */
-  function buildFeePayload(mainPayload) {
-    if (mode !== 'add' || lines.length > 1 || !$('f-fee')) return null;
-    const raw = $('f-fee').value.trim();
-    if (!raw) return null;
-    const feeVal = parseNumber(raw);
-    if (!(feeVal > 0)) return null;
-    const feeCat = $('f-fee-cat') ? $('f-fee-cat').value : '';
-    const ref = mainPayload.details.trim()
-      ? mainPayload.details.trim().slice(0, 120)
-      : (mainPayload.category || mainPayload.institution || mainPayload.type);
-    const feeData = {
-      entryId: (mainPayload.entryId + '-fee').slice(0, 64),
-      type: 'Expense',
-      date: mainPayload.date,
-      amount: feeVal,
-      currency: mainPayload.currency,
-      category: feeCat,
-      institution: mainPayload.institution || '',
-      details: 'Fee (' + mainPayload.type + '): ' + ref,
-      source: 'fee'
+  /** Collects Transfer form values into addTransfer request data. */
+  function buildTransferPayload() {
+    if (!transferRequestId || !/^[A-Za-z0-9]{8,40}$/.test(transferRequestId)) {
+      transferRequestId = newTransferId();
+    }
+    const rawFee = transferFeeOpen && $('t-fee') ? $('t-fee').value.trim() : '';
+    const feeVal = rawFee ? parseNumber(rawFee) : 0;
+    const data = {
+      requestId: transferRequestId,
+      date: $('f-date').value,
+      fromAccount: $('t-from').value,
+      toAccount: $('t-to').value,
+      amount: parseNumber($('t-amount').value),
+      note: ($('t-note').value || '').trim(),
+      source: 'app'
     };
-    if (mainPayload.currency !== 'BDT') feeData.rate = mainPayload.rate;
-    return feeData;
+    if (feeVal > 0) {
+      data.fee = feeVal;
+      data.feeCategory = $('t-fee-cat').value;
+    }
+    return data;
   }
 
   /** True when the stored single entry matches what we sent. */
@@ -1073,6 +1273,26 @@ const EntryForm = (function () {
       sent.amount === stored.amount && sent.currency === stored.currency &&
       (sent.category || '') === stored.category && (sent.institution || '') === stored.institution &&
       sent.details.trim() === stored.details;
+  }
+
+  /** True when stored Transfer rows match the submitted transfer payload. */
+  function sameTransfer(sent, storedRows) {
+    const hasFee = Number(sent.fee) > 0;
+    const expectedLen = hasFee ? 3 : 2;
+    if (!Array.isArray(storedRows) || storedRows.length !== expectedLen) return false;
+    const outRow = storedRows[0];
+    const inRow = storedRows[1];
+    if (!outRow || !inRow) return false;
+    const baseOk = outRow.date === sent.date && inRow.date === sent.date &&
+      outRow.institution === sent.fromAccount && inRow.institution === sent.toAccount &&
+      Number(outRow.amount) === Number(sent.amount) &&
+      Number(inRow.amount) === Number(sent.amount);
+    if (!baseOk) return false;
+    if (!hasFee) return true;
+    const feeRow = storedRows[2];
+    return !!(feeRow && Number(feeRow.amount) === Number(sent.fee) &&
+      (feeRow.category || '') === (sent.feeCategory || '') &&
+      feeRow.institution === sent.fromAccount);
   }
 
   /** True when every stored batch row matches the submitted shared fields and line values. */
@@ -1104,9 +1324,13 @@ const EntryForm = (function () {
       l0.catEl.value = '';
       if (l0.calc) l0.calc.updateLive();
     }
-    if ($('f-fee')) $('f-fee').value = '';
-    if (feeCalc) feeCalc.updateLive();
-    refreshFeeCategories();
+    if ($('t-amount')) $('t-amount').value = '';
+    if (tAmtCalc) tAmtCalc.updateLive();
+    if ($('t-note')) $('t-note').value = '';
+    if ($('t-fee')) $('t-fee').value = '';
+    if (tFeeCalc) tFeeCalc.updateLive();
+    setTransferFeeOpen(false);
+    populateTransferDropdowns({ reset: true });
     $('f-institution').value = defaultAccountName();
     $('f-currency').value = 'BDT';
     onCurrencyChange();
@@ -1120,7 +1344,9 @@ const EntryForm = (function () {
     }
     entryId = newId();
     batchRequestId = newBatchId();
+    transferRequestId = newTransferId();
     syncLinesUI();
+    updateTransferPreview();
   }
 
   /** Keeps the date input's max date synced with today (handles midnight rollover). */
@@ -1167,8 +1393,6 @@ const EntryForm = (function () {
       if (entry.category) l0.catEl.value = entry.category;
       l0.detEl.value = entry.details;
     }
-    if ($('f-fee')) $('f-fee').value = '';
-    if (feeCalc) feeCalc.updateLive();
     const instSel = $('f-institution');
     if (entry.institution && !Array.prototype.some.call(instSel.options, function (o) { return o.value === entry.institution; })) {
       const legacyOpt = document.createElement('option');
@@ -1182,9 +1406,136 @@ const EntryForm = (function () {
     gotoView('add');
   }
 
-  /** Populates shared header and 1..N lines from a queued or rejected offline payload. */
+  /**
+   * Copies an existing single entry, multi-line batch, or Transfer leg into
+   * Add Entry with today's date, cleared planId, and fresh IDs (Q4, zero confirms).
+   */
+  async function startCopy(entryOrBatch) {
+    if (!entryOrBatch) return;
+    if (!lists) await load();
+    if (!lists) { Ui.toast('Could not load your lists. Try again.', null, 'error'); return; }
+    const srcType = entryOrBatch.type || 'Expense';
+    if (LEGACY_TYPES.indexOf(srcType) !== -1) return;
+
+    const isActiveInst = function (name) {
+      return !!(name && lists && Array.isArray(lists.institutions) && lists.institutions.some(function (i) {
+        return i.name === name;
+      }));
+    };
+
+    clearErrors();
+    mode = 'add';
+    offlineKey = '';
+    legacyOriginalInst = '';
+    clearPlan();
+    entryId = newId();
+    batchRequestId = newBatchId();
+    transferRequestId = newTransferId();
+
+    const today = todayLocal();
+    const dateEl = $('f-date');
+    if (dateEl) {
+      dateEl.max = today;
+      dateEl.value = today;
+    }
+
+    if (srcType === 'Transfer Out' || srcType === 'Transfer In') {
+      trimToSingleLine();
+      setType('Transfer');
+      if (dateEl) dateEl.value = today;
+      populateTransferDropdowns({ reset: true });
+      setTransferFeeOpen(false);
+      const rawFrom = srcType === 'Transfer Out' ? (entryOrBatch.institution || '') : (entryOrBatch.counterpart || '');
+      const rawTo = srcType === 'Transfer Out' ? (entryOrBatch.counterpart || '') : (entryOrBatch.institution || '');
+      const fromOk = isActiveInst(rawFrom);
+      const toOk = isActiveInst(rawTo);
+      if ($('t-from')) $('t-from').value = fromOk ? rawFrom : '';
+      if ($('t-to')) $('t-to').value = toOk ? rawTo : '';
+      syncTransferAccountLocks();
+      if ($('t-amount')) {
+        $('t-amount').value = entryOrBatch.amount !== undefined && entryOrBatch.amount !== null ? String(entryOrBatch.amount) : '';
+      }
+      if (tAmtCalc) tAmtCalc.updateLive();
+      if ($('t-note')) $('t-note').value = entryOrBatch.details || entryOrBatch.note || '';
+      updateTransferPreview();
+      applyMode();
+      syncLinesUI();
+      gotoView('add');
+      if ((rawFrom && !fromOk) || (rawTo && !toOk)) {
+        $('entry-msg').textContent = 'Previous account is inactive or unavailable. Choose an active account.';
+      }
+      return;
+    }
+
+    const srcLines = Array.isArray(entryOrBatch.lines) && entryOrBatch.lines.length
+      ? entryOrBatch.lines
+      : [entryOrBatch];
+    trimToSingleLine();
+    setType(srcType);
+    if (dateEl) dateEl.value = today;
+
+    const code = entryOrBatch.currency || 'BDT';
+    const curSel = $('f-currency');
+    if (curSel && Array.prototype.some.call(curSel.options, function (o) { return o.value === code; })) {
+      curSel.value = code;
+    } else if (curSel) {
+      curSel.value = 'BDT';
+    }
+    onCurrencyChange();
+    if (curSel && curSel.value !== 'BDT' && entryOrBatch.rate) {
+      $('f-rate').value = String(entryOrBatch.rate);
+    }
+
+    const srcInst = entryOrBatch.institution || '';
+    const instOk = isActiveInst(srcInst);
+    if ($('f-institution')) $('f-institution').value = instOk ? srcInst : '';
+
+    const hideCat = NO_CAT_TYPES.indexOf(type) !== -1;
+    const l0 = lines[0];
+    if (l0 && srcLines[0]) {
+      l0.amtEl.value = srcLines[0].amount !== undefined && srcLines[0].amount !== null ? String(srcLines[0].amount) : '';
+      if (l0.calc) l0.calc.updateLive();
+      if (!hideCat && srcLines[0].category) l0.catEl.value = srcLines[0].category;
+      l0.detEl.value = srcLines[0].details || '';
+    }
+    for (let i = 1; i < srcLines.length && i < MAX_LINES; i++) {
+      addLine(srcLines[i], { keepExtras: true });
+    }
+    updatePreview();
+    applyMode();
+    syncLinesUI();
+    gotoView('add');
+    if (!instOk) {
+      $('entry-msg').textContent = 'Original account is unavailable or inactive. Choose an active account.';
+    }
+  }
+
+  /** Populates shared header and Transfer or 1..N lines from a queued/rejected offline payload. */
   function populateDraftFields(p) {
     trimToSingleLine();
+    if (p && p.fromAccount && p.toAccount) {
+      setType('Transfer');
+      $('f-date').value = p.date || todayLocal();
+      populateTransferDropdowns({ reset: true });
+      if ($('t-from')) $('t-from').value = p.fromAccount || '';
+      if ($('t-to')) $('t-to').value = p.toAccount || '';
+      syncTransferAccountLocks();
+      if ($('t-amount')) $('t-amount').value = p.amount !== undefined && p.amount !== null ? String(p.amount) : '';
+      if (tAmtCalc) tAmtCalc.updateLive();
+      if ($('t-note')) $('t-note').value = p.note || '';
+      const hasFee = !!(p.fee > 0 || p.feeCategory);
+      setTransferFeeOpen(hasFee);
+      if (hasFee) {
+        if ($('t-fee')) $('t-fee').value = p.fee !== undefined && p.fee !== null ? String(p.fee) : '';
+        if (tFeeCalc) tFeeCalc.updateLive();
+        if ($('t-fee-cat')) $('t-fee-cat').value = p.feeCategory || '';
+      }
+      updateTransferPreview();
+      syncLinesUI();
+      gotoView('add');
+      return;
+    }
+
     setType(p.type === 'Deposit' ? 'Add Money' : (p.type === 'Withdrawal' ? 'Expense' : p.type));
     $('f-date').value = p.date || todayLocal();
     $('f-currency').value = p.currency || 'BDT';
@@ -1230,26 +1581,61 @@ const EntryForm = (function () {
     }
   }
 
-  /** Puts a not-accepted waiting entry (single or batch) back into the form to be fixed. */
-  function loadDraft(p, lineErrors, errMsg) {
+  /** Maps a Transfer/header validation field name to its input element for focusing. */
+  function fieldInputEl(field) {
+    const map = {
+      date: 'f-date',
+      fromAccount: 't-from',
+      toAccount: 't-to',
+      amount: 't-amount',
+      note: 't-note',
+      fee: 't-fee',
+      feeCategory: 't-fee-cat',
+      institution: 'f-institution',
+      rate: 'f-rate',
+      currency: 'f-currency'
+    };
+    return map[field] ? $(map[field]) : null;
+  }
+
+  /** Puts a not-accepted waiting entry (single, batch, or transfer) back into the form to be fixed. */
+  function loadDraft(p, lineErrors, errMsg, errField) {
     if (!lists) {
-      load().then(function () { loadDraft(p, lineErrors, errMsg); });
+      load().then(function () { loadDraft(p, lineErrors, errMsg, errField); });
       return;
     }
     mode = 'add';
     offlineKey = '';
     legacyOriginalInst = '';
     entryId = newId();
-    batchRequestId = (p.requestId && /^[A-Za-z0-9]{8,40}$/.test(p.requestId)) ? p.requestId : newBatchId();
+    const isTransfer = !!(p && p.fromAccount && p.toAccount);
+    batchRequestId = (!isTransfer && p.requestId && /^[A-Za-z0-9]{8,40}$/.test(p.requestId)) ? p.requestId : newBatchId();
+    transferRequestId = (isTransfer && p.requestId && /^[A-Za-z0-9]{8,40}$/.test(p.requestId)) ? p.requestId : newTransferId();
     planId = p.planId || '';
     planTitle = planId ? 'a plan item' : '';
     showPlanBanner();
     populateDraftFields(p);
-    if (Array.isArray(lineErrors) && lineErrors.length) applyLineErrors(lineErrors);
+    if (isTransfer && errField) {
+      if ((errField === 'fee' || errField === 'feeCategory') && !transferFeeOpen) {
+        setTransferFeeOpen(true);
+      }
+      setFieldError(errField, errMsg || 'Fix this field.');
+      const focusEl = fieldInputEl(errField);
+      if (focusEl) {
+        focusEl.scrollIntoView({ block: 'center' });
+        focusEl.focus();
+      }
+    } else if (Array.isArray(lineErrors) && lineErrors.length) {
+      applyLineErrors(lineErrors);
+    } else if (errField) {
+      setFieldError(errField, errMsg || 'Fix this field.');
+      const focusEl = fieldInputEl(errField);
+      if (focusEl && focusEl.focus) focusEl.focus();
+    }
     $('entry-msg').textContent = errMsg || 'Fix the highlighted problem, then save again.';
   }
 
-  /** Loads an existing offline entry (single or batch) into the form for editing. */
+  /** Loads an existing offline entry (single, batch, or transfer) into the form for editing. */
   function startEditOffline(item) {
     if (!lists) {
       load().then(function () { startEditOffline(item); });
@@ -1260,12 +1646,15 @@ const EntryForm = (function () {
     offlineKey = item.entryId;
     entryId = (item.payload && item.payload.entryId) || newId();
     const p = item.payload || {};
-    batchRequestId = (p.requestId && /^[A-Za-z0-9]{8,40}$/.test(p.requestId)) ? p.requestId : newBatchId();
+    const isTransfer = !!(p.fromAccount && p.toAccount);
+    batchRequestId = (!isTransfer && p.requestId && /^[A-Za-z0-9]{8,40}$/.test(p.requestId)) ? p.requestId : newBatchId();
+    transferRequestId = (isTransfer && p.requestId && /^[A-Za-z0-9]{8,40}$/.test(p.requestId)) ? p.requestId : newTransferId();
     planId = p.planId || '';
     planTitle = planId ? 'a plan item' : '';
     showPlanBanner();
     populateDraftFields(p);
-    if (lines[0]) lines[0].amtEl.focus();
+    if (isTransfer && $('t-amount')) $('t-amount').focus();
+    else if (lines[0]) lines[0].amtEl.focus();
     $('entry-msg').textContent = 'Editing offline draft. Click "Save changes" or "Discard Draft".';
   }
 
@@ -1291,26 +1680,29 @@ const EntryForm = (function () {
   }
 
   /**
-   * Saves a single or multi-line batch entry on the phone for later sending.
-   * @param {Object} payload addEntry or addEntryBatch data.
+   * Saves a single, multi-line batch, or transfer entry on the phone for later sending.
+   * @param {Object} payload addEntry, addEntryBatch, or addTransfer data.
    * @param {boolean} hold true when added without a PIN login.
    * @returns {Promise<boolean>} true when stored cleanly.
    */
-  async function saveOffline(payload, hold, feePayload) {
+  async function saveOffline(payload, hold) {
     try {
       await Queue.add(payload, { hold: hold });
-      if (feePayload) await Queue.add(feePayload, { hold: hold });
     } catch (e) {
       $('entry-msg').textContent = 'Could not save on this phone: ' + e.message;
       return false;
     }
+    const isTransfer = !!(payload.fromAccount && payload.toAccount);
     const isBatch = Array.isArray(payload.lines);
     flashSaveSuccess('✓ Saved!');
     Ui.toast(hold
       ? 'Saved on this phone (Pending unlock)'
-      : (isBatch ? 'Saved ' + payload.lines.length + ' lines on phone: queued for sync' : 'Saved on phone: queued for sync'));
+      : (isTransfer
+        ? 'Saved transfer on phone: queued for sync'
+        : (isBatch ? 'Saved ' + payload.lines.length + ' lines on phone: queued for sync' : 'Saved on phone: queued for sync')));
     resetFields();
-    if (lines[0]) lines[0].amtEl.focus();
+    if (type === 'Transfer' && $('t-amount')) $('t-amount').focus();
+    else if (lines[0]) lines[0].amtEl.focus();
     return true;
   }
 
@@ -1318,7 +1710,10 @@ const EntryForm = (function () {
   function cancelEdit() {
     const wasOffline = mode === 'edit-offline';
     leaveEdit();
-    if (!wasOffline) gotoView('entries');
+    if (!wasOffline) {
+      if (window.AppShell && AppShell.setLedgerTab) AppShell.setLedgerTab('entries');
+      gotoView('ledger');
+    }
   }
 
   /** Discards the offline entry being edited. */
@@ -1332,25 +1727,25 @@ const EntryForm = (function () {
     leaveEdit();
   }
 
-  /** Form submit: validate, save (single or batch), and refresh caches. */
+  /** Form submit: validate, save (single, batch, or transfer), and refresh caches. */
   async function onSubmit(ev) {
     ev.preventDefault();
     if (saving) return;
     if (!lists) { await load(); if (!lists) return; }
-    if (!validateClient()) return;
-
-    const isBatch = mode !== 'edit' && lines.length > 1;
-    const payload = isBatch ? buildBatchPayload() : buildSinglePayload();
-    const feePayload = isBatch ? null : buildFeePayload(payload);
-    if (payload.currency !== 'BDT' && payload.rate === 1) {
-      if (!window.confirm('The rate for ' + payload.currency + ' is 1. Is that correct?')) return;
+    const isTransfer = type === 'Transfer';
+    if (isTransfer) {
+      if (!validateTransferClient()) return;
+    } else if (!validateClient()) {
+      return;
     }
+
+    const isBatch = !isTransfer && mode !== 'edit' && lines.length > 1;
+    const payload = isTransfer ? buildTransferPayload() : (isBatch ? buildBatchPayload() : buildSinglePayload());
 
     const btn = $('btn-save');
     saving = true;
     btn.disabled = true;
     btn.textContent = 'Saving...';
-    let mainSaved = false;
     try {
       if (mode === 'edit-offline') {
         if (Queue.updatePayload) {
@@ -1373,11 +1768,41 @@ const EntryForm = (function () {
         flashSaveSuccess('✓ Updated!');
         Ui.toast('Updated: \u09F3 ' + Ui.money(upd.entry.amountBdt));
         leaveEdit();
-        gotoView('entries');
+        if (window.AppShell && AppShell.setLedgerTab) AppShell.setLedgerTab('entries');
+        gotoView('ledger');
         return;
       }
       if (!navigator.onLine || !Api.getToken()) {
-        await saveOffline(payload, !Api.getToken(), feePayload);
+        await saveOffline(payload, !Api.getToken());
+        return;
+      }
+
+      if (isTransfer) {
+        const res = await Api.call('addTransfer', payload);
+        const savedRows = Array.isArray(res.entries) ? res.entries : [];
+        if (res.duplicate && !sameTransfer(payload, savedRows)) {
+          invalidateAfterSave();
+          $('entry-msg').textContent = 'An earlier try was already saved with different values. Check the Entries tab, then retype.';
+          transferRequestId = newTransferId();
+          return;
+        }
+        invalidateAfterSave();
+        if (typeof CategoryLimits !== 'undefined' && !res.duplicate) {
+          CategoryLimits.checkAfterSave(payload);
+        }
+        if (!res.duplicate && window.NotificationsManager && NotificationsManager.refreshPlans) {
+          NotificationsManager.refreshPlans(true);
+        }
+        flashSaveSuccess('✓ Saved!');
+        let tMsg = res.duplicate
+          ? 'Already saved transfer'
+          : 'Saved transfer: \u09F3 ' + Ui.money(payload.amount);
+        if (!res.duplicate && payload.fee > 0) {
+          tMsg += ' + Fee \u09F3 ' + Ui.money(payload.fee);
+        }
+        Ui.toast(tMsg);
+        resetFields();
+        if ($('t-amount')) $('t-amount').focus();
         return;
       }
 
@@ -1414,11 +1839,6 @@ const EntryForm = (function () {
         entryId = newId();
         return;
       }
-      mainSaved = true;
-      let feeRes = null;
-      if (feePayload) {
-        feeRes = await Api.call('addEntry', feePayload);
-      }
       invalidateAfterSave();
       if (typeof CategoryLimits !== 'undefined' && !res.duplicate) {
         CategoryLimits.checkAfterSave(payload);
@@ -1426,20 +1846,15 @@ const EntryForm = (function () {
       if (!res.duplicate && window.NotificationsManager && NotificationsManager.refreshPlans) {
         NotificationsManager.refreshPlans(true);
       }
-      if (feePayload) loadPlans();
       flashSaveSuccess('✓ Saved!');
       const linked = !!payload.planId;
       let msg = res.duplicate
         ? 'Already saved'
         : 'Saved: \u09F3 ' + Ui.money(res.entry.amountBdt);
-      if (!res.duplicate && feeRes && feeRes.entry) {
-        msg += ' + Fee \u09F3 ' + Ui.money(feeRes.entry.amountBdt);
-      }
       if (!res.duplicate && linked) msg += ' (linked to plan)';
       Ui.toast(msg);
       resetFields();
       if (linked) {
-        if (window.BudgetView && BudgetView.setSubTab) BudgetView.setSubTab('budgets');
         gotoView('budget');
       } else if (lines[0]) {
         lines[0].amtEl.focus();
@@ -1448,15 +1863,19 @@ const EntryForm = (function () {
       const details = e.details || {};
       const field = details.field;
       if (mode !== 'edit' && (e.code === 'NETWORK' || e.code === 'UNAUTHORIZED')) {
-        if (mainSaved && feePayload) {
-          await saveOffline(feePayload, false, null);
-        } else {
-          await saveOffline(payload, false, feePayload);
-        }
+        await saveOffline(payload, false);
         return;
       }
       if (e.code === 'VALIDATION') {
-        if (Array.isArray(details.lineErrors) && details.lineErrors.length) {
+        if (type === 'Transfer' && field) {
+          if ((field === 'fee' || field === 'feeCategory') && !transferFeeOpen) {
+            setTransferFeeOpen(true);
+          }
+          const tErrEl = document.querySelector('#transfer-fields .ferr[data-for="' + field + '"]') ||
+            document.querySelector('#form-entry .ferr[data-for="' + field + '"]');
+          if (tErrEl) setFieldError(field, e.message);
+          else $('entry-msg').textContent = e.message;
+        } else if (Array.isArray(details.lineErrors) && details.lineErrors.length) {
           applyLineErrors(details.lineErrors);
           $('entry-msg').textContent = e.message || 'Fix highlighted lines.';
         } else if (field && (HEADER_FIELDS.indexOf(field) !== -1)) {
@@ -1506,6 +1925,7 @@ const EntryForm = (function () {
     try { localStorage.removeItem('ft_plan_choices'); } catch (e) { /* storage blocked */ }
     entryId = newId();
     batchRequestId = newBatchId();
+    transferRequestId = newTransferId();
     addLine(null, { keepExtras: true });
 
     $('f-date').value = todayLocal();
@@ -1514,17 +1934,61 @@ const EntryForm = (function () {
       b.addEventListener('click', function () { setType(b.dataset.type); });
     });
     $('f-currency').addEventListener('change', onCurrencyChange);
-    $('f-rate').addEventListener('input', updatePreview);
+    $('f-rate').addEventListener('input', function () {
+      setFieldError('rate', '');
+      updatePreview();
+    });
+    if ($('f-rate-confirm')) {
+      $('f-rate-confirm').addEventListener('change', function () {
+        setFieldError('rate', '');
+      });
+    }
     if ($('btn-add-line')) {
       $('btn-add-line').addEventListener('click', function () {
         addLine(null, { focus: true });
       });
     }
-    if (window.Calc && $('f-fee')) {
-      feeCalc = Calc.attach($('f-fee'), {
-        errorEl: document.querySelector('.ferr[data-for="fee"]'),
+    if (window.Calc && $('t-amount')) {
+      tAmtCalc = Calc.attach($('t-amount'), {
+        errorEl: document.querySelector('#transfer-fields .ferr[data-for="amount"]'),
+        positiveMsg: 'Enter an amount greater than zero.',
+        onValueChange: updateTransferPreview
+      });
+    } else if ($('t-amount')) {
+      $('t-amount').addEventListener('input', updateTransferPreview);
+    }
+    if (window.Calc && $('t-fee')) {
+      tFeeCalc = Calc.attach($('t-fee'), {
+        errorEl: document.querySelector('#transfer-fields .ferr[data-for="fee"]'),
         allowEmpty: true,
-        allowZero: true
+        allowZero: true,
+        onValueChange: updateTransferPreview
+      });
+    } else if ($('t-fee')) {
+      $('t-fee').addEventListener('input', updateTransferPreview);
+    }
+    if ($('t-from')) {
+      $('t-from').addEventListener('change', function () {
+        setFieldError('fromAccount', '');
+        syncTransferAccountLocks();
+        updateTransferPreview();
+      });
+    }
+    if ($('t-to')) {
+      $('t-to').addEventListener('change', function () {
+        setFieldError('toAccount', '');
+        syncTransferAccountLocks();
+        updateTransferPreview();
+      });
+    }
+    if ($('t-fee-cat')) {
+      $('t-fee-cat').addEventListener('change', function () {
+        setFieldError('feeCategory', '');
+      });
+    }
+    if ($('btn-toggle-fee')) {
+      $('btn-toggle-fee').addEventListener('click', function () {
+        setTransferFeeOpen(!transferFeeOpen);
       });
     }
     if ($('f-plan')) $('f-plan').addEventListener('change', onPlanSelect);
@@ -1569,6 +2033,7 @@ const EntryForm = (function () {
     clearLocalCache: clearLocalCache,
     getLists: getLists,
     startEdit: startEdit,
+    startCopy: startCopy,
     prefillFromPlan: prefillFromPlan,
     loadDraft: loadDraft,
     startEditOffline: startEditOffline

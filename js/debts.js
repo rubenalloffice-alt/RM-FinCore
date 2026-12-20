@@ -1,23 +1,40 @@
 /**
- * G3: Borrowed & Lent (Debts & Repayments) controller.
- * Renders the Dashboard summary card (#dash-debts-card) and the Debts panel
- * inside the Budget view (#bd-panel-debts), with calculator-enabled amounts
- * and optional linked Deposit/Withdrawal cash movement in Transactions.
+ * Wallet (Accounts | Loans) & Loans controller (Phase 6 06-02).
+ * Renders read-only Wallet > Accounts (#wlt-panel-accounts), Wallet > Loans (#wlt-panel-loans),
+ * and the Dashboard Loans summary card (#dash-debts-card), tied to active accounts without
+ * creating Transactions rows or exposing manual status overrides.
  */
 const DebtsView = (function () {
 
   const $ = function (id) { return document.getElementById(id); };
   const STATE_LABEL = { open: 'Open', partial: 'Partly paid', overdue: 'Overdue', settled: 'Settled' };
+  const OFFLINE_WRITE_MSG = 'Loans need internet. Try again when you are online.';
+  const NOT_FOUND_MSG = 'This loan was not found. Refresh and try again.';
 
+  let walletTab = 'accounts'; // 'accounts' | 'loans'
   let debts = [];
   let totals = null;
+  let cachedLists = null;
   let filterMode = 'all';     // 'all' | 'Borrowed' | 'Lent' | 'open'
   let loadSeq = 0;
+  let accountsSeq = 0;
   let activeDebtLoad = null;
+  let activeAccountsLoad = null;
   let wired = false;
   let formDef = null;
   let formBusy = false;
   let amountCalc = null;
+  let draftDebtId = '';
+  let draftPaymentId = '';
+  let draftPostponementId = '';
+  let lastDashBalances = null;
+  let highlightedDebtId = '';
+  let openingDebt = false;
+  const openHistories = {};
+  const SHEET_MISSING_MSG = 'Loans update is not ready yet. Try later.';
+  const MASKED_AMOUNT = '\u09F3 \u2022\u2022\u2022\u2022\u2022\u2022';
+  const DEBT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+  const DEBT_LINK_KEY = 'ft_debt_link';
 
   function make(tag, cls, text) {
     const el = document.createElement(tag);
@@ -49,20 +66,258 @@ const DebtsView = (function () {
     return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   }
 
-  function invalidateCaches(syncTx) {
-    if (window.AppStore) {
-      AppStore.invalidate(syncTx ? ['debts', 'entries', 'reports', 'balances', 'limits', 'budgets', 'reminders'] : ['debts']);
+  function fmtDateTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) +
+      ', ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function clearBanner() {
+    const msg = $('db-msg');
+    if (msg) {
+      msg.textContent = '';
+      msg.className = 'msg wlt-msg';
+      msg.hidden = true;
     }
-    if (syncTx) {
-      if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
-      if (window.Entries && Entries.invalidateCache) Entries.invalidateCache();
-      if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
+  }
+
+  function showBanner(text, isOk) {
+    const msg = $('db-msg');
+    if (!msg) return;
+    msg.textContent = text || '';
+    msg.className = 'msg wlt-msg' + (isOk ? ' ok' : ' bad');
+    msg.hidden = !text;
+  }
+
+  function getListsSync() {
+    const formLists = window.EntryForm && EntryForm.getLists ? EntryForm.getLists() : null;
+    if (formLists && Array.isArray(formLists.institutions)) {
+      cachedLists = formLists;
+      return formLists;
+    }
+    return cachedLists;
+  }
+
+  async function ensureLists() {
+    const cur = getListsSync();
+    if (cur && Array.isArray(cur.institutions)) return cur;
+    if (window.AppStore && AppStore.getLists) {
+      try {
+        cachedLists = await AppStore.getLists();
+        return cachedLists;
+      } catch (e) { /* keep null if unavailable */ }
+    }
+    return null;
+  }
+
+  function activeAccounts() {
+    const lists = getListsSync();
+    if (!lists || !Array.isArray(lists.institutions)) return [];
+    return lists.institutions.filter(function (i) { return i && i.active !== false && i.name; });
+  }
+
+  function defaultAccountName() {
+    const active = activeAccounts();
+    if (!active.length) return '';
+    const cash = active.filter(function (i) { return i.type === 'Cash'; })[0];
+    return (cash && cash.name) || active[0].name || '';
+  }
+
+  /** Returns true if active, false if known inactive, null if lists are not loaded yet. */
+  function isAccountActive(name) {
+    if (!name) return false;
+    const lists = getListsSync();
+    if (!lists || !Array.isArray(lists.institutions)) return null;
+    return activeAccounts().some(function (i) { return i.name === name; });
+  }
+
+  function activeInstOptions() {
+    const insts = activeAccounts().map(function (i) { return { value: i.name, label: i.name }; });
+    return [{ value: '', label: 'Choose an account' }].concat(insts);
+  }
+
+  function refreshBell() {
+    if (window.NotificationsManager && NotificationsManager.refreshPlans) {
+      NotificationsManager.refreshPlans(true);
+    }
+  }
+
+  function invalidateCaches() {
+    if (window.AppStore) {
+      AppStore.invalidate(['debts', 'balances', 'reminders']);
+    }
+    if (window.DashboardView && DashboardView.invalidateCache) DashboardView.invalidateCache();
+    if (window.ReportsView && ReportsView.invalidateCache) ReportsView.invalidateCache();
+  }
+
+  function validationError(field, message) {
+    const e = new Error(message);
+    e.details = { field: field };
+    return e;
+  }
+
+  function formatActionError(e, fallback) {
+    if (e && e.code === 'NOT_FOUND') return NOT_FOUND_MSG;
+    if (e && e.code === 'SHEET_MISSING') return SHEET_MISSING_MSG;
+    return e && e.message ? e.message : fallback;
+  }
+
+  async function afterWriteRefresh() {
+    invalidateCaches();
+    await reload();
+    if (walletTab === 'accounts') {
+      await loadAccounts(true);
+    } else if (window.AppStore && AppStore.getBalances) {
+      try {
+        const bal = await AppStore.getBalances(todayLocal(), { force: true });
+        lastDashBalances = bal || lastDashBalances;
+        renderAccounts(bal);
+        renderDashCard(lastDashBalances);
+      } catch (e) { /* keep loans view responsive if background balance refetch fails */ }
+    } else if (typeof Api !== 'undefined') {
+      try {
+        const bal = await Api.call('getBalances', { asOf: todayLocal() });
+        lastDashBalances = bal || lastDashBalances;
+        renderAccounts(bal);
+        renderDashCard(lastDashBalances);
+      } catch (e) { /* ignore */ }
+    }
+    refreshBell();
+  }
+
+  // ---------------------------------------------------------------- Wallet sub-tabs & Accounts view
+
+  function setWalletTab(tab) {
+    walletTab = tab === 'loans' ? 'loans' : 'accounts';
+    const aPanel = $('wlt-panel-accounts');
+    const lPanel = $('wlt-panel-loans');
+    const aBtn = $('tab-wlt-accounts');
+    const lBtn = $('tab-wlt-loans');
+    if (aPanel) aPanel.hidden = walletTab !== 'accounts';
+    if (lPanel) lPanel.hidden = walletTab !== 'loans';
+    if (aBtn) {
+      aBtn.classList.toggle('active', walletTab === 'accounts');
+      aBtn.setAttribute('aria-selected', walletTab === 'accounts' ? 'true' : 'false');
+    }
+    if (lBtn) {
+      lBtn.classList.toggle('active', walletTab === 'loans');
+      lBtn.setAttribute('aria-selected', walletTab === 'loans' ? 'true' : 'false');
+    }
+  }
+
+  function renderAccounts(balances) {
+    const box = $('wlt-accounts-list');
+    if (!box) return;
+    box.textContent = '';
+    if (!balances || !Array.isArray(balances.institutions)) {
+      box.appendChild(make('p', 'muted small', 'Could not load account balances.'));
+      return;
+    }
+    const rows = balances.institutions.filter(function (b) {
+      return b.active !== false || Math.abs(b.balance) > 0.005;
+    });
+    if (!rows.length) {
+      box.appendChild(make('p', 'muted small', 'No accounts recorded yet.'));
+      return;
+    }
+    rows.forEach(function (b) {
+      const row = make('div', 'list-row' + (b.active === false ? ' is-off' : ''));
+      const main = make('div', 'list-main');
+      const title = make('div', 'list-title', b.institution);
+      if (b.active === false) title.appendChild(make('span', 'chip-off', 'Inactive'));
+      main.appendChild(title);
+
+      const prefix = b.type ? b.type + ' \u00B7 ' : '';
+      const subText = typeof b.addMoney === 'number'
+        ? prefix + 'Added ' + taka(b.addMoney) + ' \u00B7 Income ' + taka(b.income) + ' \u00B7 Expense ' + taka(b.expense)
+        : (b.type || 'Account');
+      main.appendChild(make('div', 'list-sub', subText));
+
+      const trIn = Number(b.transferIn) || 0;
+      const trOut = Number(b.transferOut) || 0;
+      if (trIn > 0 || trOut > 0) {
+        main.appendChild(make('div', 'list-sub', 'Transfers: +' + taka(trIn) + ' / -' + taka(trOut)));
+      }
+      const lnIn = Number(b.loanIn) || 0;
+      const lnOut = Number(b.loanOut) || 0;
+      if (lnIn > 0 || lnOut > 0) {
+        main.appendChild(make('div', 'list-sub', 'Loans: +' + taka(lnIn) + ' / -' + taka(lnOut)));
+      }
+
+      row.appendChild(main);
+      row.appendChild(make('div', 'list-amt' + (b.isNegative ? ' neg' : ''), taka(b.balance)));
+      box.appendChild(row);
+    });
+
+    if (typeof balances.totalBalance === 'number') {
+      const total = make('div', 'total-line');
+      total.appendChild(make('span', '', 'Total as of ' + (balances.asOf || todayLocal())));
+      total.appendChild(make('span', balances.totalBalance < 0 ? 'neg' : '', taka(balances.totalBalance)));
+      box.appendChild(total);
+    }
+  }
+
+  function beginAccountsLoad(cached, retry) {
+    if (activeAccountsLoad) activeAccountsLoad.clear();
+    const list = $('wlt-accounts-list');
+    activeAccountsLoad = Ui.loadState([list], {
+      cached: cached,
+      skeleton: ['list'],
+      statusTarget: list,
+      retry: retry
+    });
+    return activeAccountsLoad;
+  }
+
+  async function loadAccounts(force) {
+    const my = ++accountsSeq;
+    const asOf = todayLocal();
+    const hasStore = typeof AppStore !== 'undefined';
+    let loading = null;
+    const retry = function () { loadAccounts(true); };
+    const applyRes = function (bal) {
+      if (my !== accountsSeq) return;
+      if (bal && typeof bal === 'object') {
+        lastDashBalances = bal;
+        renderDashCard(bal);
+      }
+      renderAccounts(bal);
+      if (!navigator.onLine && loading.isCached()) loading.offline();
+      else loading.clear();
+      if (activeAccountsLoad === loading) activeAccountsLoad = null;
+    };
+    try {
+      const cachedBeforeBoot = hasStore && AppStore.has('balances', asOf);
+      loading = beginAccountsLoad(cachedBeforeBoot, retry);
+      if (hasStore) await AppStore.waitBootstrap();
+      if (my !== accountsSeq) return;
+      const cachedNow = hasStore && AppStore.has('balances', asOf);
+      if (!cachedBeforeBoot && cachedNow) {
+        loading.clear();
+        loading = beginAccountsLoad(true, retry);
+      }
+      const res = hasStore
+        ? await AppStore.getBalances(asOf, {
+            force: !!force,
+            onUpdate: function (fresh) { if (my === accountsSeq) applyRes(fresh); }
+          })
+        : await Api.call('getBalances', { asOf: asOf });
+      if (my !== accountsSeq) return;
+      applyRes(res);
+    } catch (e) {
+      if (my !== accountsSeq) return;
+      if (!loading) loading = beginAccountsLoad(false, retry);
+      if (!navigator.onLine) loading.offline();
+      else loading.fail(retry);
     }
   }
 
   // ---------------------------------------------------------------- modal form
 
   function openForm(def) {
+    clearBanner();
     formDef = def;
     renderForm(def.values || {});
     const dlg = $('db-dialog');
@@ -78,6 +333,9 @@ const DebtsView = (function () {
     }
     formDef = null;
     amountCalc = null;
+    draftDebtId = '';
+    draftPaymentId = '';
+    draftPostponementId = '';
   }
 
   function readForm() {
@@ -88,7 +346,6 @@ const DebtsView = (function () {
     return out;
   }
 
-  /** Updates visibility and labels of dynamic fields without replacing DOM controls. */
   function syncDynamicFields() {
     if (!formDef) return;
     const form = $('db-form');
@@ -110,7 +367,7 @@ const DebtsView = (function () {
     if (formDef.note) form.appendChild(make('p', 'muted small', formDef.note));
 
     formDef.fields(values).forEach(function (f) {
-      const wrap = make('div', 'field' + (f.type === 'checkbox' ? ' bd-check' : ''));
+      const wrap = make('div', 'field');
       wrap.dataset.field = f.key;
       wrap.hidden = !!f.hidden;
       const id = 'dbf-' + f.key;
@@ -126,31 +383,28 @@ const DebtsView = (function () {
       } else if (f.type === 'textarea') {
         input = document.createElement('textarea');
         input.rows = 3;
-        input.maxLength = 1000;
-      } else if (f.type === 'checkbox') {
-        input = document.createElement('input');
-        input.type = 'checkbox';
+        input.maxLength = f.maxLength || 500;
       } else {
         input = document.createElement('input');
         input.type = f.type === 'money' ? 'text' : f.type;
         if (f.type === 'money') input.setAttribute('inputmode', 'decimal');
         if (f.max) input.max = f.max;
+        if (f.min) input.min = f.min;
+        if (f.maxLength) input.maxLength = f.maxLength;
         if (f.placeholder) input.placeholder = f.placeholder;
       }
       input.id = id;
       input.dataset.key = f.key;
+      if (f.disabled) input.disabled = true;
       const v = values[f.key];
-      if (f.type === 'checkbox') input.checked = v === true;
-      else input.value = v === undefined || v === null ? '' : String(v);
-      if (f.rerender) {
-        input.addEventListener('change', syncDynamicFields);
-      }
+      input.value = v === undefined || v === null ? '' : String(v);
+      if (f.rerender) input.addEventListener('change', syncDynamicFields);
 
       const label = make('label', '', f.label);
       label.htmlFor = id;
-      if (f.type === 'checkbox') { wrap.appendChild(input); wrap.appendChild(label); }
-      else { wrap.appendChild(label); wrap.appendChild(input); }
-      if (f.hint) wrap.appendChild(make('p', 'muted small', f.hint));
+      wrap.appendChild(label);
+      wrap.appendChild(input);
+      if (f.hint) wrap.appendChild(make('p', 'muted small db-account-hint', f.hint));
       const err = make('p', 'ferr');
       err.dataset.for = f.key;
       wrap.appendChild(err);
@@ -179,17 +433,25 @@ const DebtsView = (function () {
 
   function showFormError(e) {
     const form = $('db-form');
+    if (!form) return;
     form.querySelectorAll('.ferr').forEach(function (p) { p.textContent = ''; });
-    const field = e && e.details && e.details.field;
+    const msgEl = form.querySelector('.bd-msg');
+    if (msgEl) msgEl.textContent = '';
+    const msg = formatActionError(e, 'Something went wrong.');
+    const rawField = e && e.details && e.details.field;
+    const field = rawField === 'accountId' ? 'institution' : rawField;
     const target = field ? form.querySelector('.ferr[data-for="' + field + '"]') : null;
-    if (target) target.textContent = e.message;
-    else form.querySelector('.bd-msg').textContent = e && e.message ? e.message : 'Something went wrong.';
+    if (target) target.textContent = msg;
+    else if (msgEl) msgEl.textContent = msg;
   }
 
   async function onFormSubmit(ev) {
     ev.preventDefault();
     if (!formDef || formBusy) return;
-    if (!navigator.onLine) { showFormError({ message: 'This needs internet.' }); return; }
+    if (!navigator.onLine) {
+      showFormError({ message: OFFLINE_WRITE_MSG });
+      return;
+    }
     if (amountCalc) {
       const res = amountCalc.resolve();
       if (!res.ok) return;
@@ -208,166 +470,315 @@ const DebtsView = (function () {
     }
   }
 
-  function instOptions() {
-    const lists = window.EntryForm && EntryForm.getLists ? EntryForm.getLists() : null;
-    const insts = lists ? lists.institutions.map(function (i) { return { value: i.name, label: i.name }; }) : [];
-    return [{ value: '', label: 'Choose an account' }].concat(insts);
-  }
-
-  function debtForm(defaultType, existing) {
-    const type = existing ? existing.type : (defaultType || 'Borrowed');
+  async function debtForm(defaultType, existing) {
+    await ensureLists();
     const isEdit = !!existing;
+    const type = isEdit ? existing.type : (defaultType || 'Borrowed');
+    const hasPayments = isEdit && Number(existing.paymentCount || 0) > 0;
+    const existingActive = isEdit ? isAccountActive(existing.institution) : true;
+    const startInst = isEdit
+      ? (existing.institution || '')
+      : defaultAccountName();
+    draftDebtId = isEdit ? existing.debtId : newId('dbt');
+
     openForm({
-      title: isEdit ? 'Edit debt record' : (type === 'Borrowed' ? 'New Borrowed (You owe)' : 'New Lent (Owed to you)'),
-      submit: isEdit ? 'Save changes' : 'Save record',
-      note: isEdit && existing.paymentCount > 0 ? 'Repayments exist, so Borrowed/Lent type cannot change.' : '',
-      values: existing
-        ? { type: existing.type, person: existing.person, amount: existing.amount, date: existing.date,
-          dueDate: existing.dueDate, notes: existing.notes, recordTx: false, institution: '' }
-        : { type: type, person: '', amount: '', date: todayLocal(), dueDate: '', notes: '', recordTx: false, institution: '' },
-      fields: function (v) {
-        const curType = v.type || 'Borrowed';
-        const txWord = curType === 'Borrowed' ? 'Deposit (money received)' : 'Withdrawal (money given)';
+      title: isEdit ? 'Edit loan' : (type === 'Borrowed' ? 'I borrowed' : 'I lent'),
+      submit: isEdit ? 'Save changes' : 'Save loan',
+      note: isEdit && hasPayments ? 'Repayments exist, so loan type and account cannot change.' : '',
+      values: isEdit
+        ? {
+          type: existing.type,
+          person: existing.person || '',
+          institution: startInst,
+          amount: existing.amount,
+          date: existing.date || '',
+          dueDate: existing.dueDate || '',
+          notes: existing.notes || ''
+        }
+        : {
+          type: type,
+          person: '',
+          institution: startInst,
+          amount: '',
+          date: todayLocal(),
+          dueDate: '',
+          notes: ''
+        },
+      fields: function () {
+        let instOpts;
+        let instHint = '';
+        if (isEdit && hasPayments) {
+          const inactiveTag = existingActive === false ? ' (Inactive)' : '';
+          instOpts = [{ value: existing.institution || '', label: (existing.institution || 'Unknown') + inactiveTag }];
+          instHint = 'Repayments exist, so account cannot change.';
+        } else if (isEdit && existing.institution && existingActive === false) {
+          const activeOpts = activeAccounts().map(function (i) { return { value: i.name, label: i.name }; });
+          instOpts = [{ value: existing.institution, label: existing.institution + ' (Inactive)' }].concat(activeOpts);
+          instHint = 'This account is turned off. You can keep it or choose another account.';
+        } else {
+          instOpts = activeInstOptions();
+        }
         return [
-          { key: 'type', label: 'Direction', type: 'select', rerender: true, options: [
-            { value: 'Borrowed', label: 'Borrowed (I owe someone)' },
-            { value: 'Lent', label: 'Lent (Someone owes me)' }
-          ] },
-          { key: 'person', label: 'Person / Source name', type: 'text', placeholder: 'e.g. Rahim, Bank Loan...' },
-          { key: 'amount', label: 'Amount (BDT)', type: 'money', placeholder: '0.00' },
+          {
+            key: 'type', label: 'Type', type: 'select', disabled: isEdit,
+            options: [
+              { value: 'Borrowed', label: 'I borrowed' },
+              { value: 'Lent', label: 'I lent' }
+            ],
+            hint: isEdit ? 'Loan type cannot change.' : ''
+          },
+          { key: 'person', label: 'Person / Source name', type: 'text', maxLength: 80, placeholder: 'e.g. Rahim, Bank Loan...' },
+          { key: 'institution', label: 'Account', type: 'select', disabled: isEdit && hasPayments, options: instOpts, hint: instHint },
+          {
+            key: 'amount', label: 'Amount (BDT)', type: 'money', placeholder: '0.00',
+            hint: isEdit && Number(existing.paidAmount || 0) > 0 ? ('Already paid: ' + taka(existing.paidAmount)) : ''
+          },
           { key: 'date', label: 'Date', type: 'date', max: todayLocal() },
-          { key: 'dueDate', label: 'Due date (optional)', type: 'date' },
-          { key: 'recordTx', label: 'Also record ' + txWord + ' in Transactions', type: 'checkbox', rerender: true, hidden: isEdit },
-          { key: 'institution', label: 'Account', type: 'select', options: instOptions(), hidden: isEdit || v.recordTx !== true },
-          { key: 'notes', label: 'Notes (optional)', type: 'textarea' }
+          {
+            key: 'dueDate', label: 'Due date (optional)', type: 'date', disabled: isEdit,
+            hint: isEdit ? 'Due date can only be changed with Postpone or Set due date.' : ''
+          },
+          { key: 'notes', label: 'Remarks (optional)', type: 'textarea', maxLength: 500 }
         ];
       },
       run: async function (v) {
+        const person = String(v.person || '').trim();
+        if (!person) throw validationError('person', 'Enter a person or source name.');
+        if (person.length > 80) throw validationError('person', 'Person name must be 80 characters or fewer.');
+
+        const sameAccount = isEdit && !!String(existing.institution || '').trim() && String(v.institution || '').trim().toLowerCase() === String(existing.institution || '').trim().toLowerCase();
+        if (!isEdit || (!hasPayments && !sameAccount)) {
+          if (!v.institution || isAccountActive(v.institution) !== true) {
+            throw validationError('institution', 'Choose an account.');
+          }
+        }
+
         const amtRes = window.Calc ? Calc.evalExpr(v.amount) : { ok: true, value: Number(v.amount) };
         if (!amtRes.ok || !(amtRes.value > 0)) {
-          const e = new Error('Enter an amount greater than zero.'); e.details = { field: 'amount' }; throw e;
+          throw validationError('amount', 'Enter an amount greater than zero.');
         }
-        const body = {
-          type: v.type, person: v.person, amount: amtRes.value,
-          date: v.date, dueDate: v.dueDate || '', notes: v.notes || ''
-        };
+        if (isEdit && amtRes.value + 0.0001 < Number(existing.paidAmount || 0)) {
+          throw validationError('amount', 'Amount cannot be less than already paid (' + taka(existing.paidAmount) + ').');
+        }
+        if (!v.date) throw validationError('date', 'Choose a date.');
+        const notes = String(v.notes || '');
+        if (notes.length > 500) throw validationError('notes', 'Remarks must be 500 characters or fewer.');
+
         if (isEdit) {
-          await Api.call('updateDebt', Object.assign({ debtId: existing.debtId }, body));
-          await reload();
-          Ui.toast('Debt record updated');
+          const body = {
+            debtId: existing.debtId,
+            person: person,
+            amount: amtRes.value,
+            date: v.date,
+            notes: notes,
+            currency: 'BDT'
+          };
+          if (!hasPayments && !sameAccount) body.institution = v.institution;
+          await Api.call('updateDebt', body);
+          await afterWriteRefresh();
+          Ui.toast('Loan updated');
         } else {
-          body.debtId = newId('dbt');
-          if (v.recordTx === true) {
-            body.recordTx = true;
-            body.institution = v.institution || '';
-          }
+          const body = {
+            debtId: draftDebtId || newId('dbt'),
+            type: v.type,
+            person: person,
+            amount: amtRes.value,
+            date: v.date,
+            institution: v.institution,
+            dueDate: v.dueDate || '',
+            notes: notes,
+            currency: 'BDT'
+          };
           await Api.call('addDebt', body);
-          invalidateCaches(v.recordTx === true);
-          await reload();
-          Ui.toast('Saved ' + v.type.toLowerCase() + ' record');
+          await afterWriteRefresh();
+          Ui.toast(v.type === 'Borrowed' ? 'Saved borrowed loan' : 'Saved lent loan');
         }
       }
     });
   }
 
-  function paymentForm(debt) {
+  async function paymentForm(debt) {
+    await ensureLists();
     const isBorrowed = debt.type === 'Borrowed';
-    const actionName = isBorrowed ? 'Repay' : 'Collect';
-    const txWord = isBorrowed ? 'Withdrawal (cash paid)' : 'Deposit (cash received)';
+    const actionName = isBorrowed ? 'I repaid' : 'I got back';
+    draftPaymentId = newId('dpay');
     openForm({
-      title: actionName + ' — ' + debt.person,
-      submit: 'Record ' + actionName.toLowerCase(),
+      title: actionName + ' \u2014 ' + debt.person,
+      submit: actionName,
       note: 'Remaining balance: ' + taka(debt.remainingAmount),
       values: {
+        institution: defaultAccountName(),
         amount: debt.remainingAmount > 0 ? debt.remainingAmount : '',
         date: todayLocal(),
-        recordTx: false,
-        institution: '',
         notes: ''
       },
-      fields: function (v) {
+      fields: function () {
         return [
-          { key: 'amount', label: actionName + ' amount (BDT)', type: 'money', placeholder: '0.00' },
-          { key: 'date', label: 'Date', type: 'date', max: todayLocal() },
-          { key: 'recordTx', label: 'Also record ' + txWord + ' in Transactions', type: 'checkbox', rerender: true },
-          { key: 'institution', label: 'Account', type: 'select', options: instOptions(), hidden: v.recordTx !== true },
-          { key: 'notes', label: 'Notes (optional)', type: 'textarea' }
+          { key: 'institution', label: 'Account', type: 'select', options: activeInstOptions() },
+          { key: 'amount', label: 'Amount (BDT)', type: 'money', placeholder: '0.00' },
+          { key: 'date', label: 'Date', type: 'date', min: debt.date || '', max: todayLocal() },
+          { key: 'notes', label: 'Remarks (optional)', type: 'textarea', maxLength: 500 }
         ];
       },
       run: async function (v) {
+        if (!v.institution || isAccountActive(v.institution) !== true) {
+          throw validationError('institution', 'Choose an account.');
+        }
         const amtRes = window.Calc ? Calc.evalExpr(v.amount) : { ok: true, value: Number(v.amount) };
         if (!amtRes.ok || !(amtRes.value > 0)) {
-          const e = new Error('Enter an amount greater than zero.'); e.details = { field: 'amount' }; throw e;
+          throw validationError('amount', 'Enter an amount greater than zero.');
         }
-        const body = {
-          paymentId: newId('dpay'),
+        const remaining = Number(debt.remainingAmount || 0);
+        if (amtRes.value > remaining + 0.0001) {
+          throw validationError('amount', 'Payment exceeds remaining loan balance.');
+        }
+        if (!v.date) {
+          throw validationError('date', 'Choose a date.');
+        }
+        if (debt.date && v.date < debt.date) {
+          throw validationError('date', 'Payment date cannot be earlier than the loan date.');
+        }
+        if (v.date > todayLocal()) {
+          throw validationError('date', 'Future date is not allowed.');
+        }
+        const notes = String(v.notes || '');
+        if (notes.length > 500) {
+          throw validationError('notes', 'Remarks must be 500 characters or fewer.');
+        }
+        await Api.call('addDebtPayment', {
+          paymentId: draftPaymentId || newId('dpay'),
           debtId: debt.debtId,
+          institution: v.institution,
           amount: amtRes.value,
           date: v.date,
-          notes: v.notes || ''
-        };
-        if (v.recordTx === true) {
-          body.recordTx = true;
-          body.institution = v.institution || '';
-        }
-        await Api.call('addDebtPayment', body);
-        invalidateCaches(v.recordTx === true);
-        await reload();
+          notes: notes,
+          currency: 'BDT'
+        });
+        await afterWriteRefresh();
         Ui.toast(actionName + ' recorded');
       }
     });
   }
 
-  // ---------------------------------------------------------------- actions
+  function postponeForm(debt) {
+    const isSet = !debt.dueDate;
+    draftPostponementId = newId('pst');
+    openForm({
+      title: isSet ? 'Set due date' : 'Postpone due date',
+      submit: isSet ? 'Set due date' : 'Save postponement',
+      note: 'Current due date: ' + (debt.dueDate ? fmtDate(debt.dueDate) : 'None set'),
+      values: {
+        newDueDate: debt.dueDate || '',
+        reason: ''
+      },
+      fields: function () {
+        return [
+          { key: 'newDueDate', label: 'New due date', type: 'date', min: '2000-01-01', max: '2100-12-31' },
+          { key: 'reason', label: 'Reason (optional)', type: 'textarea', maxLength: 500, placeholder: 'Optional note...' }
+        ];
+      },
+      run: async function (v) {
+        if (!v.newDueDate) {
+          throw validationError('newDueDate', 'New due date is required.');
+        }
+        if (v.newDueDate < '2000-01-01' || v.newDueDate > '2100-12-31') {
+          throw validationError('newDueDate', 'Choose a valid due date.');
+        }
+        if (v.newDueDate === (debt.dueDate || '')) {
+          throw validationError('newDueDate', 'New due date must be different from the current due date.');
+        }
+        const reason = String(v.reason || '');
+        if (reason.length > 500) {
+          throw validationError('reason', 'Reason must be 500 characters or fewer.');
+        }
+        await Api.call('postponeDebt', {
+          debtId: debt.debtId,
+          newDueDate: v.newDueDate,
+          reason: reason,
+          postponementId: draftPostponementId || newId('pst')
+        });
+        if (Array.isArray(openHistories[debt.debtId])) {
+          try {
+            const hRes = await Api.call('listDebtPostponements', { debtId: debt.debtId });
+            openHistories[debt.debtId] = Array.isArray(hRes && hRes.postponements) ? hRes.postponements : [];
+          } catch (e) { /* keep existing list if refresh fails */ }
+        }
+        await afterWriteRefresh();
+        Ui.toast(isSet ? 'Due date set' : 'Due date updated');
+      }
+    });
+  }
 
-  async function toggleSettled(debt) {
-    const next = debt.state === 'settled' ? 'Open' : 'Settled';
+  async function toggleHistory(debt) {
+    clearBanner();
+    if (Array.isArray(openHistories[debt.debtId])) {
+      delete openHistories[debt.debtId];
+      render();
+      return;
+    }
+    if (!navigator.onLine) { showBanner(OFFLINE_WRITE_MSG); return; }
     try {
-      await Api.call('setDebtStatus', { debtId: debt.debtId, status: next });
-      await reload();
-      Ui.toast(next === 'Settled' ? 'Marked settled' : 'Reopened');
+      const res = await Api.call('listDebtPostponements', { debtId: debt.debtId });
+      openHistories[debt.debtId] = Array.isArray(res && res.postponements) ? res.postponements : [];
+      render();
     } catch (e) {
-      Ui.toast(e.message || 'Could not update.', null, 'error');
+      showBanner(formatActionError(e, 'Could not load due-date history.'));
     }
   }
 
+  // ---------------------------------------------------------------- actions (no window.confirm, no setDebtStatus)
+
   async function removeDebt(debt) {
-    if (!window.confirm('Delete "' + debt.person + '" (' + taka(debt.amount) + ')?')) return;
+    clearBanner();
+    if (!navigator.onLine) { showBanner(OFFLINE_WRITE_MSG); return; }
     try {
-      await Api.call('deleteDebt', { debtId: debt.debtId });
-      invalidateCaches(!!debt.linkedEntryId);
-      await reload();
-      Ui.toast('Debt record deleted', {
+      const res = await Api.call('deleteDebt', { debtId: debt.debtId });
+      const payCount = res && Array.isArray(res.paymentIds) ? res.paymentIds.length : 0;
+      await afterWriteRefresh();
+      const toastMsg = payCount > 0
+        ? ('Loan deleted (' + payCount + (payCount === 1 ? ' payment)' : ' payments)'))
+        : 'Loan deleted';
+      Ui.toast(toastMsg, {
         label: 'Undo',
         run: async function () {
-          await Api.call('deleteDebt', { debtId: debt.debtId, restore: true });
-          invalidateCaches(!!debt.linkedEntryId);
-          await reload();
-          Ui.toast('Restored');
+          clearBanner();
+          if (!navigator.onLine) { showBanner(OFFLINE_WRITE_MSG); return; }
+          try {
+            await Api.call('deleteDebt', { debtId: debt.debtId, restore: true });
+            await afterWriteRefresh();
+            Ui.toast('Restored');
+          } catch (e) {
+            showBanner(formatActionError(e, 'Could not restore loan.'));
+          }
         }
       });
     } catch (e) {
-      Ui.toast(e.message || 'Could not delete.', null, 'error');
+      showBanner(formatActionError(e, 'Could not delete loan.'));
     }
   }
 
   async function removePayment(debt, p) {
-    if (!window.confirm('Delete this payment of ' + taka(p.amount) + '?')) return;
+    clearBanner();
+    if (!navigator.onLine) { showBanner(OFFLINE_WRITE_MSG); return; }
     try {
       await Api.call('deleteDebtPayment', { paymentId: p.paymentId });
-      invalidateCaches(!!p.linkedEntryId);
-      await reload();
+      await afterWriteRefresh();
       Ui.toast('Payment deleted', {
         label: 'Undo',
         run: async function () {
-          await Api.call('deleteDebtPayment', { paymentId: p.paymentId, restore: true });
-          invalidateCaches(!!p.linkedEntryId);
-          await reload();
-          Ui.toast('Payment restored');
+          clearBanner();
+          if (!navigator.onLine) { showBanner(OFFLINE_WRITE_MSG); return; }
+          try {
+            await Api.call('deleteDebtPayment', { paymentId: p.paymentId, restore: true });
+            await afterWriteRefresh();
+            Ui.toast('Payment restored');
+          } catch (e) {
+            showBanner(formatActionError(e, 'Could not restore payment.'));
+          }
         }
       });
     } catch (e) {
-      Ui.toast(e.message || 'Could not delete payment.', null, 'error');
+      showBanner(formatActionError(e, 'Could not delete payment.'));
     }
   }
 
@@ -398,25 +809,39 @@ const DebtsView = (function () {
   function debtCard(d) {
     const card = make('article', 'card bd-item' +
       (d.overdue ? ' bd-item-overdue' : (d.state === 'settled' ? ' bd-item-done' : '')));
+    card.dataset.debtId = d.debtId || '';
+    if (highlightedDebtId && d.debtId === highlightedDebtId) card.classList.add('pulse-highlight');
     const top = make('div', 'bd-item-top');
     const main = make('div', 'bd-item-main');
     main.appendChild(make('div', 'bd-item-title', d.person));
 
     const meta = make('div', 'bd-item-meta');
-    const typeChip = make('span', 'bd-type ' + (d.type === 'Borrowed' ? 'db-type-borrowed' : 'db-type-lent'), d.type);
+    const typeChip = make('span', 'bd-type ' + (d.type === 'Borrowed' ? 'db-type-borrowed' : 'db-type-lent'),
+      d.type === 'Borrowed' ? 'I borrowed' : 'I lent');
     meta.appendChild(typeChip);
+    if (d.institution) {
+      const accSpan = make('span', 'db-acc-meta', d.institution);
+      meta.appendChild(accSpan);
+      if (isAccountActive(d.institution) === false) {
+        meta.appendChild(make('span', 'chip-off', 'Inactive'));
+      }
+    }
     if (d.date) meta.appendChild(make('span', '', fmtDate(d.date)));
     if (d.dueDate) meta.appendChild(make('span', d.overdue ? 'neg' : '', 'Due: ' + fmtDate(d.dueDate)));
-    if (d.linkedEntryId) meta.appendChild(make('span', 'muted', '· Linked to ' + (d.institution || 'Transactions')));
     main.appendChild(meta);
     top.appendChild(main);
 
+    const chips = make('div', 'db-card-chips');
     const stClass = d.state === 'settled' ? 'bd-st-done' : (d.state === 'overdue' ? 'bd-st-overdue' : (d.state === 'partial' ? 'bd-st-partial' : 'bd-st-planned'));
-    top.appendChild(make('span', 'bd-chip ' + stClass, STATE_LABEL[d.state] || d.state));
+    chips.appendChild(make('span', 'bd-chip ' + stClass, STATE_LABEL[d.state] || d.state));
+    if (d.overdue === true && d.state !== 'settled' && d.state !== 'overdue') {
+      chips.appendChild(make('span', 'bd-chip bd-st-overdue', 'Overdue'));
+    }
+    top.appendChild(chips);
     card.appendChild(top);
 
     const money = make('div', 'bd-item-money');
-    money.appendChild(make('span', '', 'Total ' + taka(d.amount) + ' · Paid ' + taka(d.paidAmount)));
+    money.appendChild(make('span', '', 'Total ' + taka(d.amount) + ' \u00B7 Paid ' + taka(d.paidAmount)));
     money.appendChild(make('span', d.remainingAmount > 0 ? (d.type === 'Borrowed' ? 'neg' : 'pos') : 'pos',
       d.state === 'settled' ? 'Settled' : (taka(d.remainingAmount) + ' left')));
     card.appendChild(money);
@@ -434,16 +859,23 @@ const DebtsView = (function () {
       const pBox = make('div', 'db-pay-list');
       d.payments.forEach(function (p) {
         const pr = make('div', 'db-pay-row');
-        const txt = make('span', 'muted small',
-          fmtDate(p.date) + ' · ' + taka(p.amount) +
-          (p.institution ? ' (' + p.institution + ')' : '') +
-          (p.notes ? ' — ' + p.notes : ''));
-        const delP = make('button', 'btn ghost small', '×');
+        const mainP = make('span', 'db-pay-main muted small');
+        mainP.appendChild(make('span', '', fmtDate(p.date) + ' \u00B7 ' + taka(p.amount)));
+        if (p.institution) {
+          mainP.appendChild(make('span', 'db-acc-meta', p.institution));
+          if (isAccountActive(p.institution) === false) {
+            mainP.appendChild(make('span', 'chip-off', 'Inactive'));
+          }
+        }
+        if (p.notes) {
+          mainP.appendChild(make('span', '', '\u2014 ' + p.notes));
+        }
+        const delP = make('button', 'btn ghost small', '\u00D7');
         delP.type = 'button';
         delP.title = 'Delete payment';
         delP.setAttribute('aria-label', 'Delete payment');
         delP.addEventListener('click', function () { removePayment(d, p); });
-        pr.appendChild(txt);
+        pr.appendChild(mainP);
         pr.appendChild(delP);
         pBox.appendChild(pr);
       });
@@ -452,20 +884,29 @@ const DebtsView = (function () {
 
     const actions = make('div', 'bd-item-actions');
     if (d.state !== 'settled') {
-      const payBtn = make('button', 'btn small primary', d.type === 'Borrowed' ? 'Repay' : 'Collect');
+      const payBtn = make('button', 'btn small primary', d.type === 'Borrowed' ? 'I repaid' : 'I got back');
       payBtn.type = 'button';
       payBtn.addEventListener('click', function () { paymentForm(d); });
       actions.appendChild(payBtn);
+
+      const postBtn = make('button', 'btn small ghost', d.dueDate ? 'Postpone' : 'Set due date');
+      postBtn.type = 'button';
+      postBtn.addEventListener('click', function () { postponeForm(d); });
+      actions.appendChild(postBtn);
     }
-    const toggleBtn = make('button', 'btn small ghost', d.state === 'settled' ? 'Reopen' : 'Mark settled');
-    toggleBtn.type = 'button';
-    toggleBtn.addEventListener('click', function () { toggleSettled(d); });
-    actions.appendChild(toggleBtn);
 
     const editBtn = make('button', 'btn small ghost', 'Edit');
     editBtn.type = 'button';
     editBtn.addEventListener('click', function () { debtForm(d.type, d); });
     actions.appendChild(editBtn);
+
+    const histOpen = Array.isArray(openHistories[d.debtId]);
+    const histLabel = d.postponementCount > 0 ? ('History (' + d.postponementCount + ')') : 'History';
+    const histBtn = make('button', 'btn small ghost', histLabel);
+    histBtn.type = 'button';
+    histBtn.setAttribute('aria-expanded', histOpen ? 'true' : 'false');
+    histBtn.addEventListener('click', function () { toggleHistory(d); });
+    actions.appendChild(histBtn);
 
     const delBtn = make('button', 'btn small ghost danger-text', 'Delete');
     delBtn.type = 'button';
@@ -473,6 +914,26 @@ const DebtsView = (function () {
     actions.appendChild(delBtn);
 
     card.appendChild(actions);
+
+    if (histOpen) {
+      const hBox = make('div', 'db-hist-box');
+      const items = openHistories[d.debtId];
+      if (!items.length) {
+        hBox.appendChild(make('p', 'muted small db-hist-empty', 'No due-date changes yet.'));
+      } else {
+        items.forEach(function (h) {
+          const hr = make('div', 'db-hist-row');
+          const oldLabel = h.oldDueDate ? fmtDate(h.oldDueDate) : 'None set';
+          const newLabel = h.newDueDate ? fmtDate(h.newDueDate) : 'None set';
+          hr.appendChild(make('div', 'db-hist-dates', oldLabel + ' \u2192 ' + newLabel));
+          if (h.reason) hr.appendChild(make('div', 'db-hist-reason', h.reason));
+          if (h.postponedAt) hr.appendChild(make('div', 'db-hist-meta', fmtDateTime(h.postponedAt)));
+          hBox.appendChild(hr);
+        });
+      }
+      card.appendChild(hBox);
+    }
+
     return card;
   }
 
@@ -491,31 +952,24 @@ const DebtsView = (function () {
 
     if (!shown.length) {
       list.appendChild(make('p', 'muted bd-none',
-        debts.length ? 'No matching records for this filter.' : 'No borrowed or lent records yet. Add one above!'));
+        debts.length ? 'No matching loans for this filter.' : 'No loans recorded yet. Add one above!'));
       return;
     }
     shown.forEach(function (d) { list.appendChild(debtCard(d)); });
   }
 
-  function renderDashCard() {
+  function isDashRevealed() {
+    return (window.DashboardView && typeof DashboardView.isRevealed === 'function')
+      ? DashboardView.isRevealed()
+      : true;
+  }
+
+  function renderDashCard(bal) {
+    if (bal && typeof bal === 'object') lastDashBalances = bal;
     const box = $('dash-debts-body');
     if (!box) return;
     box.textContent = '';
-    const t = totals || { borrowedRemaining: 0, lentRemaining: 0, openBorrowedCount: 0, openLentCount: 0 };
-
-    const grid = make('div', 'db-dash-grid');
-    const mkTile = function (label, val, sub, cls) {
-      const el = make('div', 'db-dash-tile');
-      el.appendChild(make('span', 'bd-sum-k', label));
-      el.appendChild(make('div', 'bd-sum-v ' + (cls || ''), val));
-      el.appendChild(make('span', 'muted small', sub));
-      return el;
-    };
-    grid.appendChild(mkTile('You owe (Borrowed)', taka(t.borrowedRemaining),
-      (t.openBorrowedCount || 0) + ' open', t.borrowedRemaining > 0 ? 'neg' : ''));
-    grid.appendChild(mkTile('Owed to you (Lent)', taka(t.lentRemaining),
-      (t.openLentCount || 0) + ' open', t.lentRemaining > 0 ? 'pos' : ''));
-    box.appendChild(grid);
+    const visible = isDashRevealed();
 
     const open = debts.filter(function (d) { return d.state !== 'settled'; }).slice(0, 3);
     if (!open.length) {
@@ -528,7 +982,8 @@ const DebtsView = (function () {
       left.appendChild(make('div', 'bd-dash-t', d.person + ' (' + d.type + ')'));
       left.appendChild(make('div', 'bd-dash-s muted',
         d.dueDate ? ('Due ' + fmtDate(d.dueDate)) : ('Since ' + fmtDate(d.date))));
-      const amt = make('div', 'bd-dash-amt ' + (d.type === 'Borrowed' ? 'neg' : 'pos'), taka(d.remainingAmount));
+      const amt = make('div', 'bd-dash-amt ' + (visible ? (d.type === 'Borrowed' ? 'neg' : 'pos') : 'is-masked'),
+        visible ? taka(d.remainingAmount) : MASKED_AMOUNT);
       row.appendChild(left);
       row.appendChild(amt);
       box.appendChild(row);
@@ -550,16 +1005,28 @@ const DebtsView = (function () {
 
   async function reload(force) {
     const my = ++loadSeq;
+    clearBanner();
     const hasStore = typeof AppStore !== 'undefined';
     let loading = null;
     let hasCachedData = false;
     const retry = function () { reload(true); };
-    const applyRes = function (res) {
+    const applyRes = async function (res) {
+      if (my !== loadSeq) return;
+      await ensureLists();
       if (my !== loadSeq) return;
       debts = Array.isArray(res && res.debts) ? res.debts : [];
       totals = (res && res.totals) || null;
       if ($('db-summary')) $('db-summary').hidden = false;
       render();
+      if (highlightedDebtId) {
+        const hi = Array.prototype.find.call(
+          document.querySelectorAll('#db-list [data-debt-id]'),
+          function (el) { return el.dataset.debtId === highlightedDebtId; }
+        );
+        if (hi && typeof hi.scrollIntoView === 'function') {
+          hi.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
       renderDashCard();
       if (!navigator.onLine && loading.isCached()) loading.offline();
       else loading.clear();
@@ -584,7 +1051,7 @@ const DebtsView = (function () {
           })
         : await Api.call('listDebts');
       if (my !== loadSeq) return;
-      applyRes(res);
+      await applyRes(res);
     } catch (e) {
       if (my !== loadSeq) return;
       if (!loading) loading = beginDebtLoad(false, retry);
@@ -594,21 +1061,104 @@ const DebtsView = (function () {
     }
   }
 
-  async function loadDashCard() {
-    if (!navigator.onLine || !Api.getToken()) return;
+  async function loadDashCard(bal) {
+    if (bal && typeof bal === 'object') lastDashBalances = bal;
+    renderDashCard(lastDashBalances);
+    if (!Api.getToken()) return;
+    if (!navigator.onLine && !(window.AppStore && AppStore.has('debts'))) return;
+    const wlt = $('view-wallet');
+    if (wlt && !wlt.hidden && walletTab === 'loans' && debts.length) return;
     await reload(false);
   }
 
+  /** Reads ?debt=ID once before login, saves valid IDs, and removes only ?debt= from the URL. */
+  function captureLink() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const id = params.get('debt');
+      if (id === null) return;
+      if (DEBT_ID_RE.test(id)) sessionStorage.setItem(DEBT_LINK_KEY, id);
+      params.delete('debt');
+      const qs = params.toString();
+      const clean = window.location.pathname + (qs ? '?' + qs : '') + window.location.hash;
+      window.history.replaceState(null, '', clean);
+    } catch (e) { /* storage or history blocked: link simply does nothing */ }
+  }
+
+  /** After login: opens Wallet > Loans focused on a waiting ?debt= reminder link. */
+  function openDebtLink() {
+    let id = '';
+    try {
+      id = sessionStorage.getItem(DEBT_LINK_KEY) || '';
+      sessionStorage.removeItem(DEBT_LINK_KEY);
+    } catch (e) {
+      return Promise.resolve();
+    }
+    if (!id || !DEBT_ID_RE.test(id)) return Promise.resolve();
+    return openDebt(id);
+  }
+
+  /** Switches to Wallet > Loans, loads loans, and scrolls/highlights one loan card. */
+  async function openDebt(id) {
+    if (!id || !DEBT_ID_RE.test(id)) return;
+    openingDebt = true;
+    try {
+      highlightedDebtId = id;
+      setWalletTab('loans');
+      if (filterMode !== 'all') {
+        filterMode = 'all';
+        document.querySelectorAll('.db-filter-btn').forEach(function (b) {
+          b.classList.toggle('active', b.dataset.filter === 'all');
+        });
+      }
+      window.dispatchEvent(new CustomEvent('goto-view', { detail: 'wallet' }));
+    } finally {
+      openingDebt = false;
+    }
+    if (window.AppStore && AppStore.waitBootstrap) await AppStore.waitBootstrap();
+    await reload(false);
+    const card = Array.prototype.find.call(
+      document.querySelectorAll('#db-list [data-debt-id]'),
+      function (el) { return el.dataset.debtId === id; }
+    );
+    if (!card) {
+      highlightedDebtId = '';
+      showBanner(NOT_FOUND_MSG);
+      Ui.toast(NOT_FOUND_MSG, null, 'warn');
+      return;
+    }
+    if (typeof card.scrollIntoView === 'function') {
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    card.classList.remove('pulse-highlight');
+    void card.offsetWidth;
+    card.classList.add('pulse-highlight');
+    highlightedDebtId = '';
+  }
+
   function show(force) {
-    reload(force === true);
+    if (!openingDebt) highlightedDebtId = '';
+    const f = force === true;
+    if (walletTab === 'loans') return reload(f);
+    return loadAccounts(f);
   }
 
   function clear() {
     debts = [];
     totals = null;
+    cachedLists = null;
+    lastDashBalances = null;
+    highlightedDebtId = '';
     loadSeq++;
+    accountsSeq++;
     if (activeDebtLoad) activeDebtLoad.clear();
     activeDebtLoad = null;
+    if (activeAccountsLoad) activeAccountsLoad.clear();
+    activeAccountsLoad = null;
+    clearBanner();
+    Object.keys(openHistories).forEach(function (k) { delete openHistories[k]; });
+    setWalletTab('accounts');
+    if ($('wlt-accounts-list')) $('wlt-accounts-list').textContent = '';
     if ($('db-list')) $('db-list').textContent = '';
     if ($('db-summary')) $('db-summary').textContent = '';
     if ($('dash-debts-body')) $('dash-debts-body').textContent = '';
@@ -618,6 +1168,21 @@ const DebtsView = (function () {
   function init() {
     if (wired) return;
     wired = true;
+    captureLink();
+    const tAcc = $('tab-wlt-accounts');
+    const tLon = $('tab-wlt-loans');
+    if (tAcc) tAcc.addEventListener('click', function () { highlightedDebtId = ''; setWalletTab('accounts'); loadAccounts(false); });
+    if (tLon) tLon.addEventListener('click', function () { highlightedDebtId = ''; setWalletTab('loans'); reload(false); });
+    const manageBtn = $('wlt-manage-accounts');
+    if (manageBtn) {
+      manageBtn.addEventListener('click', function () {
+        window.dispatchEvent(new CustomEvent('goto-view', { detail: 'settings' }));
+        setTimeout(function () {
+          const inp = $('set-ins-name');
+          if (inp && typeof inp.scrollIntoView === 'function') inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 60);
+      });
+    }
     const addB = $('db-add-borrowed');
     const addL = $('db-add-lent');
     if (addB) addB.addEventListener('click', function () { debtForm('Borrowed', null); });
@@ -627,10 +1192,18 @@ const DebtsView = (function () {
     const dlg = $('db-dialog');
     if (dlg) {
       dlg.addEventListener('click', function (e) { if (e.target === dlg) closeForm(); });
-      dlg.addEventListener('close', function () { formDef = null; amountCalc = null; });
+      dlg.addEventListener('close', function () {
+        formDef = null;
+        amountCalc = null;
+        draftDebtId = '';
+        draftPaymentId = '';
+        draftPostponementId = '';
+      });
     }
     document.querySelectorAll('.db-filter-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
+        clearBanner();
+        highlightedDebtId = '';
         filterMode = btn.dataset.filter || 'all';
         document.querySelectorAll('.db-filter-btn').forEach(function (b) {
           b.classList.toggle('active', b === btn);
@@ -642,8 +1215,8 @@ const DebtsView = (function () {
     if (dashOpen) {
       dashOpen.addEventListener('click', function (e) {
         e.preventDefault();
-        if (window.BudgetView && BudgetView.setSubTab) BudgetView.setSubTab('debts');
-        window.dispatchEvent(new CustomEvent('goto-view', { detail: 'budget' }));
+        setWalletTab('loans');
+        window.dispatchEvent(new CustomEvent('goto-view', { detail: 'wallet' }));
       });
     }
   }
@@ -653,7 +1226,12 @@ const DebtsView = (function () {
     show: show,
     clear: clear,
     reload: reload,
-    loadDashCard: loadDashCard
+    loadAccounts: loadAccounts,
+    setWalletTab: setWalletTab,
+    loadDashCard: loadDashCard,
+    renderDashCard: renderDashCard,
+    openDebt: openDebt,
+    openDebtLink: openDebtLink
   };
   if (typeof window !== 'undefined') window.DebtsView = api;
   return api;

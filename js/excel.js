@@ -308,10 +308,26 @@ const ExcelTools = (function () {
         wouldImport += r.wouldImport;
         duplicates += r.duplicates;
       }
-      // Enforce client-side empty-Account check ("Choose an account") without silent defaulting.
+      // Enforce client-side Transfer rejection and empty-Account check without silent defaulting.
       parsed.rows.forEach(function (row) {
+        const tLower = String(row.type || '').trim().toLowerCase();
+        if (tLower === 'transfer out' || tLower === 'transfer in') {
+          let replaced = false;
+          errors.forEach(function (err) {
+            if (err.n === row.n && err.field === 'type') {
+              err.message = 'Transfer rows cannot be imported.';
+              replaced = true;
+            }
+          });
+          if (!replaced && !seenErr[row.n + ':type']) {
+            errors.push({ n: row.n, field: 'type', message: 'Transfer rows cannot be imported.' });
+            seenErr[row.n + ':type'] = true;
+            if (wouldImport > 0) wouldImport -= 1;
+          }
+        }
         if (!String(row.institution || '').trim() && !seenErr[row.n + ':institution']) {
           errors.push({ n: row.n, field: 'institution', message: 'Choose an account' });
+          seenErr[row.n + ':institution'] = true;
           if (wouldImport > 0) wouldImport -= 1;
         }
       });
@@ -325,7 +341,7 @@ const ExcelTools = (function () {
         impNote('Nothing new: all ' + duplicates + ' rows of this file were already imported.', true);
         return;
       }
-      ready = { batchId: batchId, rows: parsed.rows };
+      ready = { batchId: batchId, rows: parsed.rows, count: wouldImport };
       impNote('Ready: ' + wouldImport + ' new entries' + (duplicates ? ' (' + duplicates + ' already imported will be skipped)' : '') + '. Press Import to save them.', true);
       $('btn-import-go').textContent = 'Import ' + wouldImport + ' entries';
       $('btn-import-go').hidden = false;
@@ -342,8 +358,12 @@ const ExcelTools = (function () {
   async function runImport() {
     if (!ready || busy) return;
     if (!navigator.onLine) { impNote('Import needs internet. Try again when you are online.', false); return; }
-    busy = true;
     const job = ready;
+    const count = typeof job.count === 'number' ? job.count : (Array.isArray(job.rows) ? job.rows.length : 0);
+    if (count >= 50) {
+      if (!window.confirm('Import ' + count + ' entries into your ledger? Bulk imports cannot be undone in one click.')) return;
+    }
+    busy = true;
     $('btn-import-go').disabled = true;
     $('btn-import-pick').disabled = true;
     let imported = 0, duplicates = 0;

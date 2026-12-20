@@ -63,7 +63,7 @@ const Ui = (function () {
 
     toastEl.classList.add('show');
     clearTimeout(timer);
-    timer = setTimeout(hide, action ? 7000 : 3200);
+    timer = setTimeout(hide, action ? 8000 : 3200);
   }
 
   function makeLoadStatus(text, role, tagName) {
@@ -83,6 +83,27 @@ const Ui = (function () {
       shape.className = 'skeleton ux-skeleton-inline ux-load-placeholder';
       shape.setAttribute('aria-hidden', 'true');
       fragment.appendChild(shape);
+      return fragment;
+    }
+
+    if (kind === 'box') {
+      const box = document.createElement('div');
+      box.className = 'skeleton skeleton-box ux-load-placeholder';
+      box.setAttribute('aria-hidden', 'true');
+      fragment.appendChild(box);
+      return fragment;
+    }
+
+    if (kind === 'dash-accounts') {
+      const grid = document.createElement('div');
+      grid.className = 'ux-skeleton-grid ux-load-placeholder';
+      grid.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < 3; i++) {
+        const card = document.createElement('div');
+        card.className = 'skeleton ux-skeleton-card ux-load-placeholder';
+        grid.appendChild(card);
+      }
+      fragment.appendChild(grid);
       return fragment;
     }
 
@@ -177,11 +198,17 @@ const Ui = (function () {
       forgetCurrent();
       return true;
     };
-    const fail = function () {
-      if (cached || !isCurrent()) return false;
+    const fail = function (failOpts) {
+      const keepContent = !!(failOpts && failOpts.keepContent);
+      if ((cached && !keepContent) || !isCurrent()) return false;
       stopTimer();
-      targets.forEach(function (el) { el.textContent = ''; });
+      if (!keepContent) targets.forEach(function (el) { el.textContent = ''; });
       clearBusy();
+      targets.forEach(function (el) {
+        el.querySelectorAll('.ux-load-placeholder').forEach(function (placeholder) {
+          if (placeholder.parentNode) placeholder.parentNode.removeChild(placeholder);
+        });
+      });
       const node = makeLoadStatus('Could not load. Tap to retry', 'alert', statusTag);
       if (typeof options.retry === 'function') {
         const button = document.createElement('button');
@@ -196,14 +223,32 @@ const Ui = (function () {
       forgetCurrent();
       return true;
     };
-    const offline = function () {
+    const offline = function (offOpts) {
+      const keepContent = !!(offOpts && offOpts.keepContent);
       if (!isCurrent()) return false;
       stopTimer();
       clearBusy();
-      if (cached) {
+      targets.forEach(function (el) {
+        el.querySelectorAll('.ux-load-placeholder').forEach(function (placeholder) {
+          if (placeholder.parentNode) placeholder.parentNode.removeChild(placeholder);
+        });
+      });
+      if (cached || keepContent) {
         const banner = makeLoadStatus('No internet', 'status', statusTag);
         banner.classList.add('ux-load-offline');
+        if (keepContent && typeof options.retry === 'function') {
+          const retryBtn = document.createElement('button');
+          retryBtn.className = 'btn small ghost ux-load-retry';
+          retryBtn.type = 'button';
+          retryBtn.textContent = 'Retry';
+          retryBtn.addEventListener('click', options.retry);
+          banner.appendChild(retryBtn);
+        }
         addStatus(banner);
+        if (!cached) {
+          active = false;
+          forgetCurrent();
+        }
       } else {
         const node = makeLoadStatus('No internet', 'alert', statusTag);
         if (typeof options.retry === 'function') {

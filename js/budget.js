@@ -29,7 +29,6 @@ const BudgetView = (function () {
   let dashSeq = 0;
   let formDef = null;        // form currently shown in the dialog
   let formBusy = false;
-  let subTab = 'budgets';    // 'budgets' | 'debts'
   let moneyCalcs = [];       // attached Calc widgets in active modal form
 
   // ---------------------------------------------------------------- helpers
@@ -792,14 +791,9 @@ const BudgetView = (function () {
 
   // ---------------------------------------------------------------- item actions
 
-  /** Opens the Add Entry form filled from a plan item; Deposit/Withdrawal plans show transfer notice. */
+  /** Opens the Add Entry form filled from a plan item (Transfer prefill for Deposit/Withdrawal). */
   function record(it) {
-    if (!it) return;
-    if (it.type === 'Deposit' || it.type === 'Withdrawal') {
-      Ui.toast('Savings transfers arrive with the Transfer feature.');
-      return;
-    }
-    if (!window.EntryForm) return;
+    if (!it || !window.EntryForm) return;
     EntryForm.prefillFromPlan({
       planId: it.planId, type: it.type, category: it.category, institution: it.institution,
       amount: it.remaining > 0 ? it.remaining : it.plannedAmount, currency: 'BDT', details: it.title,
@@ -843,13 +837,56 @@ const BudgetView = (function () {
     } catch (e) { fail(e); }
   }
 
+  /** Opens a three-choice modal dialog when deleting a repeating plan item. */
+  function chooseDeleteScope(it) {
+    return new Promise(function (resolve) {
+      const dlg = $('bd-dialog');
+      const form = $('bd-form');
+      let settled = false;
+      const finish = function (val) {
+        if (settled) return;
+        settled = true;
+        dlg.removeEventListener('close', onClose);
+        closeForm();
+        resolve(val);
+      };
+      const onClose = function () {
+        if (settled) return;
+        settled = true;
+        dlg.removeEventListener('close', onClose);
+        resolve('');
+      };
+      formDef = null;
+      form.textContent = '';
+      moneyCalcs = [];
+      form.appendChild(make('h3', 'bd-form-title', 'Delete repeating item'));
+      form.appendChild(make('p', 'muted small', '"' + (it.title || 'This item') + '" is part of a repeating plan. Which items do you want to delete?'));
+      const actions = make('div', 'bd-choice-actions');
+      const btnOne = make('button', 'btn primary', 'This item only');
+      btnOne.type = 'button';
+      btnOne.addEventListener('click', function () { finish('one'); });
+      const btnFuture = make('button', 'btn ghost danger-text', 'This and following');
+      btnFuture.type = 'button';
+      btnFuture.addEventListener('click', function () { finish('future'); });
+      const btnCancel = make('button', 'btn ghost', 'Cancel');
+      btnCancel.type = 'button';
+      btnCancel.addEventListener('click', function () { finish(''); });
+      actions.appendChild(btnOne);
+      actions.appendChild(btnFuture);
+      actions.appendChild(btnCancel);
+      form.appendChild(actions);
+      dlg.addEventListener('close', onClose);
+      if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+    });
+  }
+
   /** Deletes an item (and, for a repeating plan, optionally the following ones), with Undo. */
   async function removeItem(it) {
     let scope = 'one';
     if (it.seriesId) {
-      if (window.confirm('Delete this and all FOLLOWING items of this repeating plan?\n\nOK = this and the following\nCancel = choose again')) scope = 'future';
-      else if (!window.confirm('Delete only this one item?')) return;
-    } else if (!window.confirm('Delete "' + it.title + '"? Real entries linked to it are NOT deleted.')) return;
+      scope = await chooseDeleteScope(it);
+      if (!scope) return;
+    }
     try {
       await Api.call('deletePlanItem', { planId: it.planId, scope: scope });
       dropCaches();
@@ -870,7 +907,6 @@ const BudgetView = (function () {
   async function removeBudget() {
     if (!detail) return;
     const b = detail.budget;
-    if (!window.confirm('Delete budget "' + b.name + '" and hide its plan items? Real entries are NOT deleted.')) return;
     try {
       await Api.call('deleteBudget', { budgetId: b.budgetId });
       dropCaches();
@@ -978,15 +1014,17 @@ const BudgetView = (function () {
 
   // ---------------------------------------------------------------- reminder link
 
-  /** Reads ?plan=ID from the address once, keeps it until login, and cleans the address bar. */
+  /** Reads ?plan=ID from the address once, keeps it until login, and removes only ?plan= from the URL. */
   function captureLink() {
     try {
-      const id = new URLSearchParams(window.location.search).get('plan');
-      if (id && PLAN_ID_RE.test(id)) sessionStorage.setItem(PLAN_KEY, id);
-      if (id !== null) {
-        const clean = window.location.pathname + window.location.hash;
-        window.history.replaceState(null, '', clean);
-      }
+      const params = new URLSearchParams(window.location.search);
+      const id = params.get('plan');
+      if (id === null) return;
+      if (PLAN_ID_RE.test(id)) sessionStorage.setItem(PLAN_KEY, id);
+      params.delete('plan');
+      const qs = params.toString();
+      const clean = window.location.pathname + (qs ? '?' + qs : '') + window.location.hash;
+      window.history.replaceState(null, '', clean);
     } catch (e) { /* storage or history blocked: the link simply does nothing */ }
   }
 
@@ -1002,10 +1040,6 @@ const BudgetView = (function () {
     if (!id || !PLAN_ID_RE.test(id)) return;
     try {
       const res = await Api.call('getPlanItem', { planId: id });
-      if (res && res.item && (res.item.type === 'Deposit' || res.item.type === 'Withdrawal')) {
-        Ui.toast('Savings transfers arrive with the Transfer feature.');
-        return;
-      }
       if (window.EntryForm) {
         await EntryForm.load();
         EntryForm.prefillFromPlan(Object.assign({}, res.prefill, { title: res.item.title, remaining: res.item.remaining }));
@@ -1017,37 +1051,13 @@ const BudgetView = (function () {
 
   // ---------------------------------------------------------------- wiring
 
-  /** Switches between Budgets and Debts sub-tabs inside the Budget view. */
-  function setSubTab(tab) {
-    subTab = tab === 'debts' ? 'debts' : 'budgets';
-    const bPanel = $('bd-panel-budgets');
-    const dPanel = $('bd-panel-debts');
-    const bBtn = $('tab-bd-budgets');
-    const dBtn = $('tab-bd-debts');
-    if (bPanel) bPanel.hidden = subTab !== 'budgets';
-    if (dPanel) dPanel.hidden = subTab !== 'debts';
-    if (bBtn) {
-      bBtn.classList.toggle('active', subTab === 'budgets');
-      bBtn.setAttribute('aria-selected', subTab === 'budgets' ? 'true' : 'false');
-    }
-    if (dBtn) {
-      dBtn.classList.toggle('active', subTab === 'debts');
-      dBtn.setAttribute('aria-selected', subTab === 'debts' ? 'true' : 'false');
-    }
-  }
-
   /** Asks the app shell to show the Budget screen. */
   function goto() {
-    setSubTab('budgets');
     window.dispatchEvent(new CustomEvent('goto-view', { detail: 'budget' }));
   }
 
-  /** Called when the Budget tab opens. */
+  /** Called when the Budget tab opens (plans only). */
   async function show() {
-    if (subTab === 'debts') {
-      if (window.DebtsView) DebtsView.show();
-      return;
-    }
     try {
       await reload();
     } catch (e) {
@@ -1066,7 +1076,6 @@ const BudgetView = (function () {
     if (activeBudgetLoad) activeBudgetLoad.clear();
     activeBudgetLoad = null;
     if (window.AppStore) AppStore.invalidate(['budgets', 'reminders']);
-    setSubTab('budgets');
     if ($('bd-items')) $('bd-items').textContent = '';
     if ($('bd-summary')) $('bd-summary').textContent = '';
     if ($('dash-budget-body')) $('dash-budget-body').textContent = '';
@@ -1078,10 +1087,6 @@ const BudgetView = (function () {
     if (wired) return;
     wired = true;
     captureLink();
-    const tBud = $('tab-bd-budgets');
-    const tDeb = $('tab-bd-debts');
-    if (tBud) tBud.addEventListener('click', function () { setSubTab('budgets'); reload().catch(fail); });
-    if (tDeb) tDeb.addEventListener('click', function () { setSubTab('debts'); if (window.DebtsView) DebtsView.show(); });
     $('bd-select').addEventListener('change', function () {
       currentId = $('bd-select').value;
       saveBudgetId(currentId);
@@ -1113,7 +1118,7 @@ const BudgetView = (function () {
     dueText: dueText,
     taka: taka,
     openPlan: openPlan,
-    setSubTab: setSubTab,
+    goto: goto,
     invalidate: dropCaches
   };
   if (typeof window !== 'undefined') window.BudgetView = api;

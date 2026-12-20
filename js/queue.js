@@ -76,7 +76,12 @@ const Queue = (function () {
     return item;
   }
 
-  /** Total typed currency amount across a single or batch queue payload. */
+  /** True when a queued payload represents an addTransfer submission. */
+  function isTransferPayload(p) {
+    return !!(p && typeof p === 'object' && p.fromAccount && p.toAccount);
+  }
+
+  /** Total typed currency amount across a single, batch, or transfer queue payload. */
   function payloadAmount(p) {
     if (!p || typeof p !== 'object') return 0;
     if (Array.isArray(p.lines)) {
@@ -85,17 +90,24 @@ const Queue = (function () {
     return Number(p.amount) || 0;
   }
 
-  /** BDT equivalent across a single or batch queue payload. */
+  /** BDT equivalent across a queued item (transfers count only their fee per Q3). */
   function payloadBdt(p) {
     if (!p || typeof p !== 'object') return 0;
+    if (isTransferPayload(p)) return Number(p.fee) || 0;
     const amt = payloadAmount(p);
     const rate = Number(p.rate) || 1;
     return p.currency === 'BDT' ? amt : Math.round(amt * rate * 100) / 100;
   }
 
-  /** One-line plain summary covering both single and multi-line queued items. */
+  /** One-line plain summary covering single, multi-line, and transfer queued items. */
   function payloadSummary(p, moneyFn) {
     const fmt = moneyFn || function (v) { return String(v); };
+    if (isTransferPayload(p)) {
+      const amt = Number(p.amount) || 0;
+      const fee = Number(p.fee) || 0;
+      return 'Transfer \u00B7 ' + p.fromAccount + ' \u2192 ' + p.toAccount + ' \u00B7 ' + fmt(amt) + ' BDT' +
+        (fee > 0 ? ' (fee ' + fmt(fee) + ' BDT)' : '') + ' \u00B7 ' + p.date;
+    }
     const amt = payloadAmount(p);
     const cur = p.currency || 'BDT';
     if (Array.isArray(p.lines)) {
@@ -138,6 +150,7 @@ const Queue = (function () {
     item.status = 'pending';
     item.error = '';
     delete item.lineErrors;
+    delete item.errorField;
     await run('readwrite', function (s) { return s.put(item); });
     changed();
     return item;
@@ -172,7 +185,8 @@ const Queue = (function () {
     removeAll: removeAll,
     payloadAmount: payloadAmount,
     payloadBdt: payloadBdt,
-    payloadSummary: payloadSummary
+    payloadSummary: payloadSummary,
+    isTransferPayload: isTransferPayload
   };
   if (typeof window !== 'undefined') window.Queue = api;
   return api;

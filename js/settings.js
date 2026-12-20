@@ -23,6 +23,12 @@ const Settings = (function () {
     return n;
   }
 
+  /** Today's date on this device as yyyy-mm-dd. */
+  function todayLocal() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
   /** Shows a short note under a card. ok=true makes it green. */
   function note(id, text, ok) {
     const p = $(id);
@@ -205,11 +211,54 @@ const Settings = (function () {
     }
   }
 
+  /** Looks up an account's current balance before allowing turn-off. */
+  async function checkAccountBalance(id) {
+    const inst = data && Array.isArray(data.institutions)
+      ? data.institutions.filter(function (x) { return x.id === id; })[0]
+      : null;
+    const fallbackName = (inst && inst.name) || '';
+    const asOf = todayLocal();
+    let balRes;
+    try {
+      balRes = window.AppStore && typeof AppStore.getBalances === 'function'
+        ? await AppStore.getBalances(asOf)
+        : await Api.call('getBalances', { asOf: asOf });
+    } catch (e) {
+      return { ok: false, error: (e && e.message) ? e.message : 'Could not check account balance. Try again.' };
+    }
+    const rows = balRes && Array.isArray(balRes.institutions) ? balRes.institutions : null;
+    if (!rows) return { ok: false, error: 'Could not check account balance. Try again.' };
+    const idStr = String(id || '').trim();
+    const lowerName = fallbackName.trim().toLowerCase();
+    const hit = (idStr ? rows.filter(function (r) {
+      const rId = r && (r.id !== undefined ? r.id : r.accountId);
+      return rId !== undefined && rId !== null && String(rId).trim() === idStr;
+    })[0] : null) || (lowerName ? rows.filter(function (r) {
+      const rName = r && (r.institution !== undefined ? r.institution : r.name);
+      return String(rName || '').trim().toLowerCase() === lowerName;
+    })[0] : null);
+    const balance = hit && hit.balance !== undefined && hit.balance !== null ? Number(hit.balance) : 0;
+    if (!isFinite(balance)) return { ok: false, error: 'Could not check account balance. Try again.' };
+    const name = (hit && (hit.institution || hit.name)) || fallbackName || 'this account';
+    return { ok: true, name: name, balance: balance };
+  }
+
   /** Switches a category or institution on or off, then refreshes. */
   async function toggle(action, id, active, btn, msgId) {
     const unlock = lock(btn);
     note(msgId, '');
     try {
+      if (action === 'setInstitutionActive' && active === false) {
+        const bal = await checkAccountBalance(id);
+        if (!bal.ok) {
+          note(msgId, bal.error);
+          return;
+        }
+        if (Math.abs(bal.balance) > 0.005) {
+          const ok = window.confirm('Turn off "' + bal.name + '"? It still has a balance of \u09F3 ' + Ui.money(bal.balance) + '. Existing entries and reports stay unchanged.');
+          if (!ok) return;
+        }
+      }
       await Api.call(action, { id: id, active: active });
       seq++;
       if (window.AppStore) {
@@ -316,6 +365,8 @@ const Settings = (function () {
       if (window.EntryForm && EntryForm.clearLocalCache) EntryForm.clearLocalCache();
       if (window.BudgetView && BudgetView.clearLocalCache) BudgetView.clearLocalCache();
       else { try { localStorage.removeItem('ft_last_budget'); } catch (ignoreErr) { /* storage blocked */ } }
+      if (window.AppShell && AppShell.clearLedgerLocalCache) AppShell.clearLedgerLocalCache();
+      else { try { localStorage.removeItem('ft_ledger_tab'); } catch (ignoreErr) { /* storage blocked */ } }
       Api.setToken('');
       window.dispatchEvent(new CustomEvent('session-expired'));
     } catch (e) {

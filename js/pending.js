@@ -33,9 +33,10 @@ const PendingView = (function () {
     return p.type + ' · ' + Ui.money(p.amount) + ' ' + p.currency + ' · ' + p.date + (what ? ' · ' + what : '');
   }
 
-  /** First short preview text across single or batch lines. */
+  /** First short preview text across single, batch, or transfer queued items. */
   function detailsPreview(p) {
     if (!p) return '';
+    if (p.fromAccount && p.toAccount) return p.note || '';
     if (Array.isArray(p.lines)) {
       const filled = p.lines.map(function (l) { return l && l.details ? String(l.details).trim() : ''; }).filter(Boolean);
       return filled.join(' · ');
@@ -96,7 +97,7 @@ const PendingView = (function () {
   /** Opens a rejected entry in the Add form so it can be corrected. */
   async function fix(item) {
     await Queue.remove(item.entryId);
-    EntryForm.loadDraft(item.payload, item.lineErrors, item.error);
+    EntryForm.loadDraft(item.payload, item.lineErrors, item.error, item.errorField);
   }
 
   /** Releases a held entry so it can be sent, then sends it. */

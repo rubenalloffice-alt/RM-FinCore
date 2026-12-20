@@ -30,8 +30,13 @@ const Sync = (function () {
       for (let k = 0; k < items.length; k++) {
         const item = items[k];
         try {
-          const isBatch = Array.isArray(item.payload && item.payload.lines);
-          await Api.call(isBatch ? 'addEntryBatch' : 'addEntry', item.payload);
+          const p = item.payload;
+          const isTransfer = typeof Queue.isTransferPayload === 'function'
+            ? Queue.isTransferPayload(p)
+            : !!(p && p.fromAccount && p.toAccount);
+          const isBatch = !isTransfer && Array.isArray(p && p.lines);
+          const action = isTransfer ? 'addTransfer' : (isBatch ? 'addEntryBatch' : 'addEntry');
+          await Api.call(action, p);
           await Queue.remove(item.entryId);
           sent++;
         } catch (e) {
@@ -42,6 +47,11 @@ const Sync = (function () {
               item.lineErrors = e.details.lineErrors;
             } else {
               delete item.lineErrors;
+            }
+            if (e.details && e.details.field) {
+              item.errorField = String(e.details.field);
+            } else {
+              delete item.errorField;
             }
             await Queue.put(item);
             continue;

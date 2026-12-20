@@ -126,9 +126,13 @@ const CategoryLimits = (function () {
    * @param {{type:string, category?:string, date:string, lines?:Array}} payload The saved entry or batch.
    */
   async function checkAfterSave(payload) {
-    if (!payload || payload.type !== 'Expense' || !payload.date || !navigator.onLine) return;
+    if (!payload || !payload.date || !navigator.onLine) return;
+    const isTransferFee = !!(payload.fromAccount && payload.toAccount && Number(payload.fee) > 0 && payload.feeCategory);
+    if (!isTransferFee && payload.type !== 'Expense') return;
     const cats = [];
-    if (Array.isArray(payload.lines)) {
+    if (isTransferFee) {
+      cats.push(payload.feeCategory);
+    } else if (Array.isArray(payload.lines)) {
       payload.lines.forEach(function (l) {
         if (l && l.category && cats.indexOf(l.category) === -1) cats.push(l.category);
       });

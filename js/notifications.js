@@ -12,6 +12,7 @@ const NotificationsManager = (function () {
   let alerts = [];
   let extAlerts = {};       // alerts handed in by other screens, by source name
   let planReminders = [];   // from the server: plan items that need attention
+  let debtReminders = [];   // from the server: loan reminders (kind === 'debt')
   let negativeAccounts = []; // negative accounts from server (name & active flag only)
   let plansLoadedAt = 0;
   const PLANS_TTL_MS = 60000;
@@ -63,6 +64,7 @@ const NotificationsManager = (function () {
     if (snapshotTask) count += 1;
     count += alerts.length;
     count += planReminders.length;
+    count += debtReminders.length;
     return count;
   }
 
@@ -79,13 +81,20 @@ const NotificationsManager = (function () {
     }
   }
 
+  function setServerReminders(res) {
+    const all = Array.isArray(res && res.reminders) ? res.reminders : [];
+    planReminders = all.filter(function (r) { return r && r.kind !== 'debt'; });
+    debtReminders = all.filter(function (r) { return r && r.kind === 'debt'; });
+    negativeAccounts = Array.isArray(res && res.negativeAccounts) ? res.negativeAccounts : [];
+  }
+
   /**
-   * Loads the plan reminders (items due soon or overdue) from the server.
+   * Loads the plan and loan reminders (items due soon or overdue) from the server.
    * Skipped when logged out or offline; at most once a minute unless forced.
    */
   async function refreshPlans(force) {
     if (typeof Api === 'undefined' || !Api.getToken() || !navigator.onLine) return;
-    if (!force && Date.now() - plansLoadedAt < PLANS_TTL_MS && planReminders.length > 0) return;
+    if (!force && Date.now() - plansLoadedAt < PLANS_TTL_MS && (planReminders.length > 0 || debtReminders.length > 0)) return;
     plansLoadedAt = Date.now();
     try {
       const hasStore = typeof AppStore !== 'undefined';
@@ -95,16 +104,14 @@ const NotificationsManager = (function () {
         ? await AppStore.getReminders({
             force: !!force,
             onUpdate: function (fresh) {
-              planReminders = (fresh && fresh.reminders) || [];
-              negativeAccounts = Array.isArray(fresh && fresh.negativeAccounts) ? fresh.negativeAccounts : [];
+              setServerReminders(fresh);
               checkSmartAlerts();
               render();
               updateBadge();
             }
           })
         : await Api.call('getReminders');
-      planReminders = (res && res.reminders) || [];
-      negativeAccounts = Array.isArray(res && res.negativeAccounts) ? res.negativeAccounts : [];
+      setServerReminders(res);
       checkSmartAlerts();
     } catch (e) {
       return;   // keep what we had; the next try will refresh it
@@ -113,9 +120,10 @@ const NotificationsManager = (function () {
     updateBadge();
   }
 
-  /** Forgets plan reminders and negative account alerts (log out). */
+  /** Forgets plan/loan reminders and negative account alerts (log out). */
   function clearPlans() {
     planReminders = [];
+    debtReminders = [];
     negativeAccounts = [];
     extAlerts = {};
     plansLoadedAt = 0;
@@ -125,50 +133,87 @@ const NotificationsManager = (function () {
     updateBadge();
   }
 
-  /** Starts checking for plan reminders now and every 5 minutes while the app is open. */
+  /** Starts checking for reminders now and every 5 minutes while the app is open. */
   function startPlanPolling() {
     refreshPlans(false);
     if (!plansTimer) plansTimer = setInterval(function () { refreshPlans(true); }, PLANS_POLL_MS);
   }
 
-  /** Draws the plan reminder rows. */
-  function renderPlans() {
-    const sec = $('notif-section-plans');
-    const list = $('notif-plans-list');
+  /** Renders a reminder list section (plan or loan) safely via textContent. */
+  function renderReminderSection(secId, listId, countId, items, getSub, getLabel, onOpen) {
+    const sec = $(secId);
+    const list = $(listId);
     if (!sec || !list) return false;
     list.textContent = '';
-    if (!planReminders.length) { sec.hidden = true; return false; }
+    if (!items.length) { sec.hidden = true; return false; }
     sec.hidden = false;
-    $('notif-plans-count').textContent = planReminders.length + (planReminders.length === 1 ? ' item' : ' items');
-    planReminders.forEach(function (r) {
+    const cnt = $(countId);
+    if (cnt) cnt.textContent = items.length + (items.length === 1 ? ' item' : ' items');
+    items.forEach(function (r) {
+      const stage = r.stage || 'tomorrow';
       const row = document.createElement('div');
-      row.className = 'notif-plan-row notif-plan-' + r.stage;
+      row.className = 'notif-plan-row notif-plan-' + stage;
       row.tabIndex = 0;
       const info = document.createElement('div');
       info.className = 'notif-outbox-row-info';
       const t = document.createElement('div');
       t.className = 'notif-outbox-row-title';
-      t.textContent = r.title;
+      t.textContent = r.title || r.person || '';
       const s = document.createElement('div');
       s.className = 'notif-outbox-row-sub';
-      s.textContent = r.dueDate + (r.dueTime ? ' \u00B7 ' + r.dueTime : '') + ' \u00B7 ' + r.type;
+      s.textContent = getSub(r);
       info.appendChild(t);
       info.appendChild(s);
       const chip = document.createElement('span');
-      chip.className = 'bd-chip notif-plan-chip ' + (r.stage === 'overdue' ? 'bd-st-overdue' : (r.stage === 'tomorrow' ? 'bd-st-planned' : 'bd-st-partial'));
-      chip.textContent = r.label;
+      chip.className = 'bd-chip notif-plan-chip ' +
+        (stage === 'overdue' ? 'bd-st-overdue' : (stage === 'tomorrow' ? 'bd-st-planned' : 'bd-st-partial'));
+      chip.textContent = getLabel(r, stage);
       row.appendChild(info);
       row.appendChild(chip);
       const open = function (e) {
         e.stopPropagation();
         close();
-        if (window.BudgetView) BudgetView.openPlan(r.planId);
+        onOpen(r);
       };
       row.addEventListener('click', open);
-      row.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); } });
+      row.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e); }
+      });
       list.appendChild(row);
     });
     return true;
+  }
+
+  /** Draws the plan reminder rows. */
+  function renderPlans() {
+    return renderReminderSection(
+      'notif-section-plans',
+      'notif-plans-list',
+      'notif-plans-count',
+      planReminders,
+      function (r) { return r.dueDate + (r.dueTime ? ' \u00B7 ' + r.dueTime : '') + ' \u00B7 ' + r.type; },
+      function (r) { return r.label || ''; },
+      function (r) { if (window.BudgetView) BudgetView.openPlan(r.planId); }
+    );
+  }
+
+  /** Draws the loan reminder rows (strictly without monetary amounts or money digits). */
+  function renderLoans() {
+    return renderReminderSection(
+      'notif-section-loans',
+      'notif-loans-list',
+      'notif-loans-count',
+      debtReminders,
+      function (r) {
+        const typeLabel = r.type === 'Borrowed' ? 'I borrowed' : (r.type === 'Lent' ? 'I lent' : String(r.type || 'Loan'));
+        return (r.dueDate ? r.dueDate + ' \u00B7 ' : '') + typeLabel;
+      },
+      function (r, stage) {
+        if (r.label) return r.label;
+        return stage === 'overdue' ? 'Overdue' : (stage === 'today' ? 'Due today' : 'Due tomorrow');
+      },
+      function (r) { if (window.DebtsView && DebtsView.openDebt) DebtsView.openDebt(r.debtId); }
+    );
   }
 
   /** Refreshes offline queue items directly from Queue. */
@@ -209,7 +254,10 @@ const NotificationsManager = (function () {
         title: '🎉 New Month Started',
         desc: pName + ' has ended. Review your monthly savings and report.',
         actionLabel: 'View Reports →',
-        onAction: function () { navigateTo('reports'); }
+        onAction: function () {
+          if (window.AppShell && AppShell.setLedgerTab) AppShell.setLedgerTab('reports');
+          navigateTo('ledger');
+        }
       });
     }
 
@@ -294,8 +342,11 @@ const NotificationsManager = (function () {
   function formatEntrySummary(p) {
     const moneyFn = typeof Ui !== 'undefined' && Ui.money ? Ui.money : function (v) { return String(v); };
     if (typeof Queue !== 'undefined' && Queue.payloadSummary) return Queue.payloadSummary(p, moneyFn);
+    if (p && p.fromAccount && p.toAccount) {
+      return 'Transfer \u00B7 ' + p.fromAccount + ' \u2192 ' + p.toAccount + ' \u00B7 ' + moneyFn(p.amount) + ' BDT';
+    }
     const what = p.category || p.institution || '';
-    return p.type + ' · ' + moneyFn(p.amount) + ' ' + p.currency + (what ? ' · ' + what : '');
+    return p.type + ' \u00B7 ' + moneyFn(p.amount) + ' ' + p.currency + (what ? ' \u00B7 ' + what : '');
   }
 
   /** Renders the contents of the notification drawer. */
@@ -378,13 +429,16 @@ const NotificationsManager = (function () {
               tag.className = 'btn ghost small';
               tag.style.padding = '3px 8px';
               tag.style.fontSize = '0.75rem';
-              tag.textContent = '✏️ Edit';
+              tag.textContent = item.status === 'rejected' ? 'Fix' : '✏️ Edit';
               row.appendChild(tag);
 
-              row.addEventListener('click', function (e) {
+              row.addEventListener('click', async function (e) {
                 e.stopPropagation();
                 close();
-                if (typeof EntryForm !== 'undefined' && EntryForm.startEditOffline) {
+                if (item.status === 'rejected' && typeof EntryForm !== 'undefined' && EntryForm.loadDraft) {
+                  if (typeof Queue !== 'undefined' && Queue.remove) await Queue.remove(item.entryId);
+                  EntryForm.loadDraft(item.payload, item.lineErrors, item.error, item.errorField);
+                } else if (typeof EntryForm !== 'undefined' && EntryForm.startEditOffline) {
                   EntryForm.startEditOffline(item);
                 } else {
                   navigateTo('add', 'pending-box', true);
@@ -404,8 +458,9 @@ const NotificationsManager = (function () {
       }
     }
 
-    // 1b. Plan reminders
+    // 1b. Plan reminders & 1c. Loan reminders
     if (renderPlans()) hasAny = true;
+    if (renderLoans()) hasAny = true;
 
     // 2. Snapshot
     if (snapSec) {
@@ -572,19 +627,21 @@ const NotificationsManager = (function () {
       });
     }
 
-    // Clicking Snapshot notification section or button goes to Reports -> Snapshot
+    // Clicking Snapshot notification section or button goes to Ledger > Reports -> Snapshot
     const snapSec = $('notif-section-snapshot');
     if (snapSec) {
       snapSec.addEventListener('click', function (e) {
         if (e.target.closest('button')) return;
-        navigateTo('reports', 'r-snap-btn', false);
+        if (window.AppShell && AppShell.setLedgerTab) AppShell.setLedgerTab('reports');
+        navigateTo('ledger', 'r-snap-btn', false);
       });
     }
     const goSnapBtn = $('notif-btn-go-snap');
     if (goSnapBtn) {
       goSnapBtn.addEventListener('click', function (e) {
         e.stopPropagation();
-        navigateTo('reports', 'r-snap-btn', false);
+        if (window.AppShell && AppShell.setLedgerTab) AppShell.setLedgerTab('reports');
+        navigateTo('ledger', 'r-snap-btn', false);
       });
     }
 

@@ -11,7 +11,8 @@
   if (!btn) return;
 
   btn.addEventListener('click', function () {
-    const rawLabel = $('r-label') ? $('r-label').textContent : '';
+    const labelEl = $('lgr-label') || $('r-label');
+    const rawLabel = labelEl ? labelEl.textContent : '';
     const label = rawLabel.replace(/\s*[\u25BE\u25BC]\s*$/, '').trim() || 'Monthly';
     const oldTitle = document.title;
     const printed = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });

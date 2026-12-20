@@ -5,11 +5,130 @@
 (function () {
 
   const $ = function (id) { return document.getElementById(id); };
-  const TITLES = { dashboard: 'Dashboard', add: 'Add', entries: 'Entries', budget: 'Budget', reports: 'Reports', settings: 'Settings' };
+  const TITLES = { dashboard: 'Dashboard', add: 'Add', ledger: 'Ledger', budget: 'Budget', wallet: 'Wallet', settings: 'Settings' };
+  const LEDGER_TAB_KEY = 'ft_ledger_tab';
   let guest = false;   // true while the app is open without a PIN login (offline entry only)
   let currentView = 'dashboard';
+  let ledgerTab = readLedgerTab();
+  let ledgerMonth = currentMonthStr();
   let statusSeq = 0;
   let statusAbort = null;
+
+  /** Current month on this device as yyyy-MM. */
+  function currentMonthStr() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+
+  /** Moves a yyyy-MM month by delta months. */
+  function shiftMonthStr(m, delta) {
+    const d = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + delta, 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+
+  /** Formats yyyy-MM as e.g. "December 2026". */
+  function ledgerMonthLabel(m) {
+    return new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1)
+      .toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }
+
+  /** Reads last opened Ledger sub-tab safely (non-sensitive UI state only). */
+  function readLedgerTab() {
+    try {
+      const saved = localStorage.getItem(LEDGER_TAB_KEY);
+      return saved === 'reports' ? 'reports' : 'entries';
+    } catch (e) {
+      return 'entries';
+    }
+  }
+
+  /** Persists last opened Ledger sub-tab safely. */
+  function saveLedgerTab(tab) {
+    try {
+      localStorage.setItem(LEDGER_TAB_KEY, tab === 'reports' ? 'reports' : 'entries');
+    } catch (e) { /* storage blocked */ }
+  }
+
+  /** Clears persisted Ledger sub-tab (called only on Sign Out Everywhere). */
+  function clearLedgerLocalCache() {
+    try {
+      localStorage.removeItem(LEDGER_TAB_KEY);
+    } catch (e) { /* storage blocked */ }
+    ledgerTab = 'entries';
+  }
+
+  /** Pushes shared month into both Entries and ReportsView controllers. */
+  function syncMonthIntoControllers(m) {
+    if (typeof Entries !== 'undefined' && Entries.setMonth) Entries.setMonth(m);
+    if (typeof ReportsView !== 'undefined' && ReportsView.setMonth) ReportsView.setMonth(m);
+  }
+
+  /** Renders shared Ledger month label and bounds/loading disabled state cleanly. */
+  function updateLedgerMonthBar(loading) {
+    const bar = $('lgr-month-bar');
+    if (bar) bar.classList.toggle('is-loading', !!loading);
+    const label = $('lgr-label');
+    if (label) {
+      label.textContent = '';
+      if (loading) {
+        const sp = document.createElement('span');
+        sp.className = 'spinner-sm';
+        label.appendChild(sp);
+        label.appendChild(document.createTextNode(' ' + ledgerMonthLabel(ledgerMonth)));
+      } else {
+        label.appendChild(document.createTextNode(ledgerMonthLabel(ledgerMonth) + ' '));
+        const chev = document.createElement('span');
+        chev.className = 'ml-chevron';
+        chev.textContent = '\u25BE';
+        label.appendChild(chev);
+      }
+    }
+    const prev = $('lgr-prev');
+    const next = $('lgr-next');
+    if (prev) prev.disabled = !!loading || ledgerMonth <= '2000-01';
+    if (next) next.disabled = !!loading || ledgerMonth >= currentMonthStr();
+  }
+
+  /** Switches active Ledger sub-tab ('entries' | 'reports') and optionally loads it. */
+  function setLedgerTab(tab, opts) {
+    ledgerTab = tab === 'reports' ? 'reports' : 'entries';
+    if (!opts || opts.persist !== false) saveLedgerTab(ledgerTab);
+    const ePanel = $('lgr-panel-entries');
+    const rPanel = $('lgr-panel-reports');
+    const eBtn = $('tab-lgr-entries');
+    const rBtn = $('tab-lgr-reports');
+    if (ePanel) ePanel.hidden = ledgerTab !== 'entries';
+    if (rPanel) rPanel.hidden = ledgerTab !== 'reports';
+    if (eBtn) {
+      eBtn.classList.toggle('active', ledgerTab === 'entries');
+      eBtn.setAttribute('aria-selected', ledgerTab === 'entries' ? 'true' : 'false');
+    }
+    if (rBtn) {
+      rBtn.classList.toggle('active', ledgerTab === 'reports');
+      rBtn.setAttribute('aria-selected', ledgerTab === 'reports' ? 'true' : 'false');
+    }
+    syncMonthIntoControllers(ledgerMonth);
+    if (opts && opts.load && currentView === 'ledger') {
+      updateLedgerMonthBar(false);
+      if (ledgerTab === 'reports') ReportsView.show();
+      else Entries.show();
+    }
+  }
+
+  /** Updates shared Ledger month across both sub-tabs and refreshes active tab if requested. */
+  function setLedgerMonth(m, opts) {
+    if (!m || !/^\d{4}-\d{2}$/.test(m)) return;
+    const maxM = currentMonthStr();
+    if (m < '2000-01') m = '2000-01';
+    if (m > maxM) m = maxM;
+    ledgerMonth = m;
+    syncMonthIntoControllers(ledgerMonth);
+    updateLedgerMonthBar(false);
+    if (opts && opts.load && currentView === 'ledger') {
+      if (ledgerTab === 'reports') ReportsView.show();
+      else Entries.show();
+    }
+  }
 
   /** Updates the frontend release label shown under setup and login cards. */
   function setVersionLabels() {
@@ -73,26 +192,42 @@
     if (name === 'login') checkBackendStatus();
   }
 
-  /** Switches the visible tab in the main app. */
+  /** Switches the visible tab in the main app (preserving legacy entries/reports aliases). */
   function showView(view) {
     if (guest && view !== 'add') {
       Ui.toast('This needs internet and your PIN.');
       return;
     }
-    currentView = view;
+    let target = view;
+    if (view === 'entries') {
+      target = 'ledger';
+      setLedgerTab('entries');
+    } else if (view === 'reports') {
+      target = 'ledger';
+      setLedgerTab('reports');
+    } else if (view === 'ledger') {
+      setLedgerTab(readLedgerTab(), { persist: false });
+    }
+    if (!Object.prototype.hasOwnProperty.call(TITLES, target)) return;
+    currentView = target;
     Object.keys(TITLES).forEach(function (v) {
-      $('view-' + v).hidden = v !== view;
+      if ($('view-' + v)) $('view-' + v).hidden = v !== target;
     });
     document.querySelectorAll('.nav-item').forEach(function (b) {
-      b.classList.toggle('active', b.dataset.view === view);
+      b.classList.toggle('active', b.dataset.view === target);
     });
-    $('view-title').textContent = TITLES[view];
-    if (view === 'dashboard') DashboardView.show();
-    if (view === 'add' && EntryForm.onShow) EntryForm.onShow();
-    if (view === 'settings') Settings.show();
-    if (view === 'entries') Entries.show();
-    if (view === 'budget') BudgetView.show();
-    if (view === 'reports') ReportsView.show();
+    $('view-title').textContent = TITLES[target];
+    if (target === 'dashboard') DashboardView.show();
+    if (target === 'add' && EntryForm.onShow) EntryForm.onShow();
+    if (target === 'settings') Settings.show();
+    if (target === 'ledger') {
+      syncMonthIntoControllers(ledgerMonth);
+      updateLedgerMonthBar(false);
+      if (ledgerTab === 'reports') ReportsView.show();
+      else Entries.show();
+    }
+    if (target === 'budget') BudgetView.show();
+    if (target === 'wallet' && typeof DebtsView !== 'undefined') DebtsView.show();
   }
 
   /** Opens the main app and loads what the Add form needs. */
@@ -105,6 +240,7 @@
     if (typeof NotificationsManager !== 'undefined') NotificationsManager.refreshQueue();
     Sync.run();
     BudgetView.openPlanLink();
+    if (typeof DebtsView !== 'undefined' && DebtsView.openDebtLink) DebtsView.openDebtLink();
     NotificationsManager.startPlanPolling();
     CategoryLimits.refreshBell();
   }
@@ -133,8 +269,11 @@
     if (typeof AppStore !== 'undefined') AppStore.clear();
     DashboardView.clear();
     EntryForm.clear();
+    ledgerMonth = currentMonthStr();
     Entries.clear();
     ReportsView.clear();
+    syncMonthIntoControllers(ledgerMonth);
+    updateLedgerMonthBar(false);
     Settings.clear();
     BudgetView.clear();
     if (typeof DebtsView !== 'undefined') DebtsView.clear();
@@ -156,9 +295,12 @@
       const res = hasStore ? await AppStore.forceRefreshAll() : { ok: false };
       const forceEach = !(res && res.ok);
       if (currentView === 'dashboard') await DashboardView.load(forceEach);
-      else if (currentView === 'entries') await Entries.refresh(forceEach);
+      else if (currentView === 'ledger') {
+        if (ledgerTab === 'reports') await ReportsView.refresh(forceEach);
+        else await Entries.refresh(forceEach);
+      }
       else if (currentView === 'budget') await BudgetView.show();
-      else if (currentView === 'reports') await ReportsView.refresh(forceEach);
+      else if (currentView === 'wallet' && typeof DebtsView !== 'undefined') await DebtsView.show(forceEach);
       else if (currentView === 'settings') await Settings.show(true);
       await EntryForm.load(forceEach);
       if (typeof NotificationsManager !== 'undefined') await NotificationsManager.refreshPlans(forceEach);
@@ -508,6 +650,8 @@
     if (sideLock) sideLock.addEventListener('click', lockNow);
     const mobileLock = $('btn-mobile-lock');
     if (mobileLock) mobileLock.addEventListener('click', lockNow);
+    const topSettings = $('btn-top-settings');
+    if (topSettings) topSettings.addEventListener('click', function () { showView('settings'); });
     const refreshBtn = $('btn-refresh');
     if (refreshBtn) refreshBtn.addEventListener('click', onRefreshClick);
 
@@ -570,8 +714,34 @@
       input.type = show ? 'text' : 'password';
       this.textContent = show ? 'Hide' : 'Show';
     });
+    const lgrPrev = $('lgr-prev');
+    const lgrNext = $('lgr-next');
+    const lgrLabel = $('lgr-label');
+    const tLgrEnt = $('tab-lgr-entries');
+    const tLgrRep = $('tab-lgr-reports');
+    if (lgrPrev) lgrPrev.addEventListener('click', function () { setLedgerMonth(shiftMonthStr(ledgerMonth, -1), { load: true }); });
+    if (lgrNext) lgrNext.addEventListener('click', function () { setLedgerMonth(shiftMonthStr(ledgerMonth, 1), { load: true }); });
+    if (lgrLabel) {
+      lgrLabel.addEventListener('click', function () {
+        if (window.MonthPicker) {
+          MonthPicker.open(ledgerMonth, function (selectedMonth) {
+            if (selectedMonth && selectedMonth !== ledgerMonth) setLedgerMonth(selectedMonth, { load: true });
+          });
+        }
+      });
+    }
+    if (tLgrEnt) tLgrEnt.addEventListener('click', function () { setLedgerTab('entries', { load: true }); });
+    if (tLgrRep) tLgrRep.addEventListener('click', function () { setLedgerTab('reports', { load: true }); });
+    updateLedgerMonthBar(false);
+    setLedgerTab(ledgerTab, { persist: false });
+
     document.querySelectorAll('.nav-item').forEach(function (b) {
-      b.addEventListener('click', function () { showView(b.dataset.view); });
+      b.addEventListener('click', function () {
+        if (b.dataset.view === 'wallet' && typeof DebtsView !== 'undefined' && DebtsView.setWalletTab) {
+          DebtsView.setWalletTab('accounts');
+        }
+        showView(b.dataset.view);
+      });
     });
     window.addEventListener('goto-view', function (ev) { showView(ev.detail); });
     window.addEventListener('online', onOnline);
@@ -584,6 +754,16 @@
     });
     start();
   }
+
+  const appShellApi = {
+    setLedgerTab: setLedgerTab,
+    getLedgerTab: function () { return ledgerTab; },
+    setLedgerMonth: setLedgerMonth,
+    getLedgerMonth: function () { return ledgerMonth; },
+    setLedgerMonthLoading: updateLedgerMonthBar,
+    clearLedgerLocalCache: clearLedgerLocalCache
+  };
+  if (typeof window !== 'undefined') window.AppShell = appShellApi;
 
   init();
 })();

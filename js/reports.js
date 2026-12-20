@@ -11,7 +11,20 @@ const ReportsView = (function () {
 
   let month = currentMonth();
   let seq = 0;       // ignores answers of older requests
+  let activeReportsLoad = null;
   let wired = false;
+
+  /** Updates month state from shared Ledger bar. */
+  function setMonth(m) {
+    if (m && /^\d{4}-\d{2}$/.test(m)) month = m;
+  }
+
+  /** Toggles shared Ledger month bar busy state while this tab fetches uncached data. */
+  function setMonthLoading(on) {
+    if (window.AppShell && AppShell.setLedgerMonthLoading && AppShell.getLedgerTab && AppShell.getLedgerTab() === 'reports') {
+      AppShell.setLedgerMonthLoading(on);
+    }
+  }
 
   /** Current month on this device as yyyy-MM. */
   function currentMonth() {
@@ -23,12 +36,6 @@ const ReportsView = (function () {
   function todayLocal() {
     const d = new Date();
     return currentMonth() + '-' + String(d.getDate()).padStart(2, '0');
-  }
-
-  /** Moves a yyyy-MM month by a number of months. */
-  function shiftMonth(m, delta) {
-    const d = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + delta, 1);
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
   }
 
   /** Human label such as "November 2026". */
@@ -68,15 +75,7 @@ const ReportsView = (function () {
     return el;
   }
 
-  /** Updates the month label and the enabled state of the arrows. */
-  function updateMonthBar() {
-    const label = $('r-label');
-    if (label) {
-      label.innerHTML = monthLabel(month) + ' <span class="ml-chevron">▾</span>';
-    }
-    $('r-prev').disabled = month <= '2000-01';
-    $('r-next').disabled = month >= currentMonth();
-  }
+  /** Helpers above build report DOM safely. */
 
   /** Shows the four numbers at the top. */
   function renderTiles(report) {
@@ -252,6 +251,16 @@ const ReportsView = (function () {
         ? (b.type ? b.type + ' \u00B7 ' : '') + 'Added ' + taka(b.addMoney) + ' \u00B7 Income ' + taka(b.income) + ' \u00B7 Expense ' + taka(b.expense)
         : (m ? 'This month: deposited ' + taka(m.deposits) + ', withdrawn ' + taka(m.withdrawals) : 'No movement this month');
       main.appendChild(make('div', 'list-sub', subText));
+      const trIn = Number(b.transferIn) || 0;
+      const trOut = Number(b.transferOut) || 0;
+      if (trIn > 0 || trOut > 0) {
+        main.appendChild(make('div', 'list-sub', 'Transfers: +' + taka(trIn) + ' / -' + taka(trOut)));
+      }
+      const lnIn = Number(b.loanIn) || 0;
+      const lnOut = Number(b.loanOut) || 0;
+      if (lnIn > 0 || lnOut > 0) {
+        main.appendChild(make('div', 'list-sub', 'Loans: +' + taka(lnIn) + ' / -' + taka(lnOut)));
+      }
       row.appendChild(main);
       row.appendChild(make('div', 'list-amt' + (b.isNegative ? ' neg' : ''), taka(b.balance)));
       box.appendChild(row);
@@ -260,6 +269,19 @@ const ReportsView = (function () {
     total.appendChild(make('span', '', 'Total as of ' + balances.asOf));
     total.appendChild(make('span', balances.totalBalance < 0 ? 'neg' : '', taka(balances.totalBalance)));
     box.appendChild(total);
+
+    if (typeof balances.netWorth === 'number') {
+      const nw = make('div', 'total-line r-networth-line');
+      const left = make('div', '');
+      left.appendChild(make('div', '', 'Net worth'));
+      left.appendChild(make('div', 'muted small',
+        'Money ' + taka(balances.totalBalance || 0) +
+        ' + Owed to you ' + taka(balances.owedToYou || 0) +
+        ' - You owe ' + taka(balances.youOwe || 0)));
+      nw.appendChild(left);
+      nw.appendChild(make('span', balances.netWorth < 0 ? 'neg' : 'pos', taka(balances.netWorth)));
+      box.appendChild(nw);
+    }
   }
 
   /** Snapshot text and button. */
@@ -304,63 +326,72 @@ const ReportsView = (function () {
     if (window.AppStore) AppStore.invalidate(['reports', 'balances']);
   }
 
-  function setLoadingState(loading) {
-    const bar = $('r-label') ? $('r-label').closest('.month-bar') : null;
-    if (bar) bar.classList.toggle('is-loading', loading);
-
-    const label = $('r-label');
-    if (label) {
-      label.innerHTML = loading
-        ? '<span class="spinner-sm"></span> ' + monthLabel(month)
-        : monthLabel(month) + ' <span class="ml-chevron">▾</span>';
-    }
-
-    const prev = $('r-prev');
-    const next = $('r-next');
-    if (prev) prev.disabled = loading || month <= '2000-01';
-    if (next) next.disabled = loading || month >= currentMonth();
-
-    ['r-income', 'r-expense', 'r-net', 'r-count'].forEach(function (id) {
-      const el = $(id);
-      if (el) el.classList.toggle('skeleton', loading);
-    });
-
-    if (loading) {
-      $('r-status').textContent = 'Calculating report for ' + monthLabel(month) + '...';
-      $('r-exp-cats').innerHTML = '<div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div>';
-      $('r-inc-cats').innerHTML = '<div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div>';
-    } else {
-      $('r-status').textContent = '';
-      ['r-income', 'r-expense', 'r-net', 'r-count'].forEach(function (id) {
-        const el = $(id);
-        if (el) el.classList.add('fade-in');
-      });
-    }
+  function beginReportsLoad(cached, retry) {
+    if (activeReportsLoad) activeReportsLoad.clear();
+    activeReportsLoad = Ui.loadState(
+      [$('r-income'), $('r-expense'), $('r-net'), $('r-count'), $('r-exp-cats'), $('r-inc-cats')],
+      {
+        cached: cached,
+        skeleton: ['inline', 'inline', 'inline', 'inline', 'list', 'list'],
+        statusTarget: $('r-status'),
+        retry: retry
+      }
+    );
+    return activeReportsLoad;
   }
 
   /** Loads the report and balances for the current month. */
   async function load(force) {
     const my = ++seq;
-    updateMonthBar();
+    const statusEl = $('r-status');
+    if (statusEl) statusEl.textContent = '';
     const hasStore = typeof AppStore !== 'undefined';
-    if (hasStore) await AppStore.waitBootstrap();
-    if (my !== seq) return;
-
-    const asOf = asOfFor(month);
-    const cached = hasStore && !force && AppStore.has('report', month);
-    if (!cached) setLoadingState(true);
-
+    const retry = function () { load(true); };
+    const cachedBeforeBoot = hasStore && !force && AppStore.has('report', month);
+    let loading = beginReportsLoad(cachedBeforeBoot, retry);
     let report = null;
     let balances = null;
-    let failure = null;
+
+    const applyResults = function (rep, bal) {
+      if (my !== seq) return;
+      report = rep;
+      balances = bal;
+      setMonthLoading(false);
+      if (!navigator.onLine && loading.isCached()) {
+        renderAll(rep, bal);
+        loading.offline();
+      } else {
+        loading.clear();
+        renderAll(rep, bal);
+      }
+      if (activeReportsLoad === loading) activeReportsLoad = null;
+    };
+
+    if (!cachedBeforeBoot) setMonthLoading(true);
+
     try {
+      if (hasStore) await AppStore.waitBootstrap();
+      if (my !== seq) {
+        if (activeReportsLoad === loading) loading.clear();
+        return;
+      }
+
+      const asOf = asOfFor(month);
+      const cachedNow = hasStore && !force && AppStore.has('report', month);
+      if (!cachedBeforeBoot && cachedNow) {
+        loading.clear();
+        loading = beginReportsLoad(true, retry);
+        setMonthLoading(false);
+      }
+
       const out = await Promise.all([
         hasStore
           ? AppStore.getReport(month, {
               force: !!force,
               onUpdate: function (freshRep) {
                 if (my !== seq) return;
-                renderAll(freshRep, balances);
+                report = freshRep;
+                applyResults(report, balances);
               }
             })
           : Api.call('getReport', { month: month }),
@@ -370,26 +401,28 @@ const ReportsView = (function () {
               onUpdate: function (freshBal) {
                 if (my !== seq) return;
                 balances = freshBal;
-                renderAll(report, freshBal);
+                renderAll(report, balances);
               }
             })
           : Api.call('getBalances', { asOf: asOf })
         ).catch(function () { return null; })
       ]);
-      report = out[0];
-      balances = out[1];
+      if (my !== seq) return;
+      applyResults(out[0], out[1]);
     } catch (e) {
-      failure = e;
+      if (my !== seq) return;
+      setMonthLoading(false);
+      if (!navigator.onLine) {
+        if (!loading.isCached()) renderAll(null, null);
+        loading.offline();
+        if (!loading.isCached()) renderTiles(null);
+      } else if (!loading.isCached()) {
+        renderAll(null, null);
+        loading.fail();
+        renderTiles(null);
+      }
+      if (activeReportsLoad === loading) activeReportsLoad = null;
     }
-    if (my !== seq) return;
-
-    setLoadingState(false);
-    if (failure) {
-      $('r-status').textContent = 'Could not load the report: ' + failure.message;
-      renderAll(null, null);
-      return;
-    }
-    renderAll(report, balances);
   }
 
   /** Saves (or updates) the snapshot of the shown month. */
@@ -406,33 +439,17 @@ const ReportsView = (function () {
     load(true);
   }
 
-  /** Wires the controls once. */
+  /** Wires the snapshot control once (shared month bar is wired in app.js). */
   function wire() {
     if (wired) return;
     wired = true;
-    $('r-prev').addEventListener('click', function () { month = shiftMonth(month, -1); updateMonthBar(); load(); });
-    $('r-next').addEventListener('click', function () { month = shiftMonth(month, 1); updateMonthBar(); load(); });
-    const label = $('r-label');
-    if (label) {
-      label.addEventListener('click', function () {
-        if (window.MonthPicker) {
-          MonthPicker.open(month, function (selectedMonth) {
-            if (selectedMonth && selectedMonth !== month) {
-              month = selectedMonth;
-              updateMonthBar();
-              load();
-            }
-          });
-        }
-      });
-    }
     $('r-snap-btn').addEventListener('click', saveSnapshot);
   }
 
-  /** Called when the Reports tab is opened. */
+  /** Called when the Ledger > Reports tab is opened. */
   function show() {
     wire();
-    updateMonthBar();
+    if (window.AppShell && AppShell.getLedgerMonth) setMonth(AppShell.getLedgerMonth());
     load();
   }
 
@@ -440,12 +457,20 @@ const ReportsView = (function () {
   function clear() {
     invalidateCache();
     seq++;
+    if (activeReportsLoad) { activeReportsLoad.clear(); activeReportsLoad = null; }
     month = currentMonth();
     $('r-status').textContent = '';
     renderAll(null, null);
   }
 
-  const api = { show: show, clear: clear, refresh: load, invalidateCache: invalidateCache };
+  const api = {
+    show: show,
+    clear: clear,
+    refresh: load,
+    invalidateCache: invalidateCache,
+    setMonth: setMonth,
+    getMonth: function () { return month; }
+  };
   if (typeof window !== 'undefined') window.ReportsView = api;
   return api;
 })();

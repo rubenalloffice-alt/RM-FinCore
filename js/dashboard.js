@@ -5,7 +5,7 @@
 const DashboardView = (function () {
   const $ = function (id) { return document.getElementById(id); };
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const NO_CAT_TYPES = ['Add Money', 'Deposit', 'Withdrawal'];
+  const NO_CAT_TYPES = ['Add Money', 'Deposit', 'Withdrawal', 'Transfer Out', 'Transfer In'];
   const PRIVACY_TIMEOUT_SEC = 40;
   const MASKED_RATE = '\u2022\u2022%';
   const MASKED_AMOUNT = '\u09F3 \u2022\u2022\u2022\u2022\u2022\u2022';
@@ -15,8 +15,11 @@ const DashboardView = (function () {
   let wired = false;
   let revealedUntil = 0;
   let privacyTimer = null;
+  let lastReport = null;
   let lastTotals = null;
   let lastTotalsMonth = null;
+  let lastBalances = null;
+  let activeDashLoad = null;
 
   function currentMonth() {
     const d = new Date();
@@ -55,11 +58,26 @@ const DashboardView = (function () {
     return el;
   }
 
-  function updateMonthBar() {
-    const label = $('dash-month-label');
-    if (label) {
-      label.innerHTML = monthLabel(month) + ' <span class="ml-chevron">▾</span>';
+  function fmtShortDate(iso) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || todayLocal();
+    const d = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)));
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
+  function renderMonthLabelText(label, loading) {
+    if (!label) return;
+    label.textContent = '';
+    if (loading) {
+      label.appendChild(make('span', 'spinner-sm'));
+      label.appendChild(document.createTextNode(' ' + monthLabel(month)));
+      return;
     }
+    label.appendChild(document.createTextNode(monthLabel(month) + ' '));
+    label.appendChild(make('span', 'ml-chevron', '\u25BE'));
+  }
+
+  function updateMonthBar() {
+    renderMonthLabelText($('dash-month-label'), false);
     $('dash-prev').disabled = month <= '2000-01';
     $('dash-next').disabled = month >= currentMonth();
   }
@@ -95,6 +113,15 @@ const DashboardView = (function () {
     if (txt) txt.textContent = visible ? ('Hide \u00B7 ' + left + 's') : 'Show';
   }
 
+  function renderPrivacyViews() {
+    renderWealth(lastBalances);
+    renderFlow(lastReport);
+    renderAccounts(lastBalances, lastReport);
+    if (window.DebtsView && DebtsView.renderDashCard) {
+      DebtsView.renderDashCard(lastBalances);
+    }
+  }
+
   function hideAmounts() {
     revealedUntil = 0;
     if (privacyTimer) {
@@ -102,8 +129,7 @@ const DashboardView = (function () {
       privacyTimer = null;
     }
     updatePrivacyButton();
-    renderHero(lastTotals);
-    renderMetrics(lastTotals);
+    renderPrivacyViews();
   }
 
   function revealAmounts() {
@@ -114,8 +140,7 @@ const DashboardView = (function () {
       else updatePrivacyButton();
     }, 1000);
     updatePrivacyButton();
-    renderHero(lastTotals);
-    renderMetrics(lastTotals);
+    renderPrivacyViews();
   }
 
   function togglePrivacy() {
@@ -123,72 +148,123 @@ const DashboardView = (function () {
     else revealAmounts();
   }
 
-  function renderHero(totals) {
-    const balEl = $('dash-hero-balance');
-    const badgeEl = $('dash-hero-badge');
+  /** Renders Card 1 (Net Worth, Total money, You owe, Owed to you) verbatim from server balances. */
+  function renderWealth(balances) {
     const visible = isRevealed();
-    balEl.classList.toggle('is-masked', !visible);
-
-    if (!totals) {
-      balEl.textContent = visible ? '\u09F3 0.00' : MASKED_AMOUNT;
-      badgeEl.textContent = visible ? '0% saved' : MASKED_RATE + ' saved';
-      badgeEl.className = 'dash-hero-badge';
-      return;
+    const hasBalances = !!(balances && typeof balances === 'object');
+    const asOfEl = $('dash-wealth-asof');
+    if (asOfEl) {
+      asOfEl.textContent = hasBalances && balances.asOf
+        ? ('Live as of ' + fmtShortDate(balances.asOf))
+        : 'Live as of \u2014';
     }
-
-    balEl.textContent = visible ? taka(totals.netSaved) : MASKED_AMOUNT;
-    if (!visible) {
-      // the percentage, the arrow, the colour and the words Balanced/Deficit would all give the amount away
-      badgeEl.textContent = MASKED_RATE + ' saved';
-      badgeEl.className = 'dash-hero-badge';
-      return;
-    }
-    if (totals.income > 0) {
-      const rate = Math.round((totals.netSaved / totals.income) * 100);
-      badgeEl.textContent = (rate >= 0 ? '\u25B2 ' : '\u25BC ') + Math.abs(rate) + '% saved';
-      badgeEl.className = 'dash-hero-badge ' + (rate >= 0 ? 'pos' : 'neg');
-    } else {
-      badgeEl.textContent = totals.netSaved >= 0 ? 'Balanced' : 'Deficit';
-      badgeEl.className = 'dash-hero-badge';
-    }
+    const setWealthVal = function (id, rawVal) {
+      const el = $(id);
+      if (!el) return;
+      if (!hasBalances) {
+        el.classList.remove('is-masked');
+        el.textContent = '';
+        return;
+      }
+      el.classList.toggle('is-masked', !visible);
+      if (!visible) {
+        el.textContent = MASKED_AMOUNT;
+      } else if (typeof rawVal === 'number' && isFinite(rawVal)) {
+        el.textContent = taka(rawVal);
+      } else {
+        el.textContent = '';
+      }
+    };
+    setWealthVal('dash-net-worth', hasBalances ? balances.netWorth : null);
+    setWealthVal('dash-total-balance', hasBalances ? balances.totalBalance : null);
+    setWealthVal('dash-you-owe', hasBalances ? balances.youOwe : null);
+    setWealthVal('dash-owed-to-you', hasBalances ? balances.owedToYou : null);
   }
 
-  function renderMetrics(totals) {
+  /** Renders Card 2 (Monthly Spent + transferFees, Income, Net saved strip) verbatim from report.totals. */
+  function renderFlow(report) {
+    const mEl = $('dash-flow-month');
+    if (mEl) mEl.textContent = monthLabel(month);
+    const totals = report && report.totals ? report.totals : null;
+    const balEl = $('dash-hero-balance');
+    const badgeEl = $('dash-hero-badge');
     const incEl = $('dash-income');
     const expEl = $('dash-expense');
+    const feeEl = $('dash-transfer-fees');
     const rateEl = $('dash-savings-rate');
     const countEl = $('dash-entries-count');
     const visible = isRevealed();
 
     if (!totals) {
-      incEl.classList.remove('is-masked');
-      incEl.textContent = expEl.textContent = rateEl.textContent = countEl.textContent = '-';
+      [expEl, feeEl, countEl].forEach(function (el) { if (el) el.textContent = ''; });
+      if (incEl) { incEl.textContent = ''; incEl.className = 'dash-metric-v'; }
+      if (balEl) { balEl.textContent = ''; balEl.className = 'dash-strip-v'; }
+      if (badgeEl) { badgeEl.textContent = ''; badgeEl.className = 'dash-hero-badge'; }
+      if (rateEl) { rateEl.textContent = ''; rateEl.className = 'dash-strip-v'; }
       return;
     }
 
-    incEl.classList.toggle('is-masked', !visible);
-    incEl.textContent = visible ? ('+ \u09F3 ' + Ui.money(totals.income)) : MASKED_AMOUNT;
-    expEl.textContent = '\u2212 \u09F3 ' + Ui.money(totals.expense);
-    
-    if (!visible) {
-      rateEl.textContent = MASKED_RATE;
-      rateEl.className = 'dash-metric-v is-masked';
-    } else if (totals.income > 0) {
-      const rate = Math.round((totals.netSaved / totals.income) * 100);
-      rateEl.textContent = rate + '%';
-      rateEl.className = 'dash-metric-v ' + (rate >= 0 ? 'pos' : 'neg');
-    } else {
-      rateEl.textContent = '0%';
-      rateEl.className = 'dash-metric-v';
+    if (expEl) expEl.textContent = '\u2212 \u09F3 ' + Ui.money(totals.expense);
+    if (feeEl) feeEl.textContent = 'Incl. transfer fees: \u09F3 ' + Ui.money(Number(totals.transferFees) || 0);
+    if (countEl) countEl.textContent = String(totals.entryCount || 0);
+
+    if (incEl) {
+      if (!visible) {
+        incEl.textContent = MASKED_AMOUNT;
+        incEl.className = 'dash-metric-v is-masked';
+      } else {
+        incEl.textContent = '+ \u09F3 ' + Ui.money(totals.income);
+        incEl.className = 'dash-metric-v pos';
+      }
     }
 
-    countEl.textContent = String(totals.entryCount || 0);
+    if (balEl) {
+      if (!visible) {
+        balEl.textContent = MASKED_AMOUNT;
+        balEl.className = 'dash-strip-v is-masked';
+      } else {
+        balEl.textContent = taka(totals.netSaved);
+        balEl.className = 'dash-strip-v ' + (totals.netSaved >= 0 ? 'pos' : 'neg');
+      }
+    }
+
+    if (badgeEl) {
+      if (!visible) {
+        badgeEl.textContent = MASKED_RATE + ' saved';
+        badgeEl.className = 'dash-hero-badge';
+      } else if (totals.income > 0) {
+        const rate = Math.round((totals.netSaved / totals.income) * 100);
+        badgeEl.textContent = (rate >= 0 ? '\u25B2 ' : '\u25BC ') + Math.abs(rate) + '% saved';
+        badgeEl.className = 'dash-hero-badge ' + (rate >= 0 ? 'pos' : 'neg');
+      } else {
+        badgeEl.textContent = totals.netSaved >= 0 ? 'Balanced' : 'Deficit';
+        badgeEl.className = 'dash-hero-badge';
+      }
+    }
+
+    if (rateEl) {
+      if (!visible) {
+        rateEl.textContent = MASKED_RATE;
+        rateEl.className = 'dash-strip-v is-masked';
+      } else if (totals.income > 0) {
+        const ratePct = Math.round((totals.netSaved / totals.income) * 100);
+        rateEl.textContent = ratePct + '%';
+        rateEl.className = 'dash-strip-v ' + (ratePct >= 0 ? 'pos' : 'neg');
+      } else {
+        rateEl.textContent = '0%';
+        rateEl.className = 'dash-strip-v';
+      }
+    }
   }
 
-  function renderDailyChart(days) {
+  function renderDailyChart(days, hasReport) {
     const box = $('dash-daily-chart');
     const note = $('dash-chart-note');
     box.textContent = '';
+    if (!hasReport) {
+      note.textContent = '';
+      return;
+    }
     if (!days || !days.length) {
       box.appendChild(make('p', 'muted small', 'No expenses recorded for this month.'));
       note.textContent = '';
@@ -242,9 +318,10 @@ const DashboardView = (function () {
     box.appendChild(svg);
   }
 
-  function renderCategories(cats, totalExp) {
+  function renderCategories(cats, totalExp, hasReport) {
     const box = $('dash-category-list');
     box.textContent = '';
+    if (!hasReport) return;
     if (!cats || !cats.length || (totalExp !== undefined && totalExp <= 0)) {
       box.appendChild(make('p', 'muted small', 'No expense breakdown available.'));
       return;
@@ -269,17 +346,19 @@ const DashboardView = (function () {
     });
   }
 
-  function renderRecent(entries) {
+  function renderRecent(listRes) {
     const box = $('dash-recent-list');
     box.textContent = '';
-    if (!entries || !entries.length) {
+    if (!listRes || !Array.isArray(listRes.entries)) return;
+    const entries = listRes.entries;
+    if (!entries.length) {
       box.appendChild(make('p', 'muted small', 'No recent transactions. Click "+ Add Entry" to start recording!'));
       return;
     }
 
     entries.forEach(function (e) {
       const isNoCat = NO_CAT_TYPES.indexOf(e.type) !== -1;
-      const plus = e.type === 'Income' || e.type === 'Deposit' || e.type === 'Add Money';
+      const plus = e.type === 'Income' || e.type === 'Deposit' || e.type === 'Add Money' || e.type === 'Transfer In';
 
       const row = make('div', 'dash-recent-row');
       row.dataset.type = e.type;
@@ -303,120 +382,130 @@ const DashboardView = (function () {
     });
   }
 
-  function renderSavings(balances, movement) {
+  /** Matches accountSpending by non-empty id first, then case-insensitive trimmed name. */
+  function findAccountSpent(report, balRow) {
+    const list = report && Array.isArray(report.accountSpending) ? report.accountSpending : [];
+    const balId = balRow && balRow.id !== undefined && balRow.id !== null ? String(balRow.id).trim() : '';
+    if (balId) {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] && String(list[i].id || '').trim() === balId) {
+          return Number(list[i].spent) || 0;
+        }
+      }
+    }
+    const balName = balRow && balRow.institution ? String(balRow.institution).trim().toLowerCase() : '';
+    if (balName) {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] && String(list[i].institution || '').trim().toLowerCase() === balName) {
+          return Number(list[i].spent) || 0;
+        }
+      }
+    }
+    return 0;
+  }
+
+  /** Renders Card 3 (per-account cards with live balance and monthly spent) from server fields. */
+  function renderAccounts(balances, report) {
+    const subEl = $('dash-accounts-sub');
+    if (subEl) subEl.textContent = 'Current balances (today) \u00B7 Spent for ' + monthLabel(month);
     const box = $('dash-savings-list');
+    if (!box) return;
     box.textContent = '';
-    if (!balances || !balances.institutions || !balances.institutions.length) {
+    if (!balances || !Array.isArray(balances.institutions)) {
+      return;
+    }
+
+    const visibleRows = balances.institutions.filter(function (b) {
+      return !(b.active === false && Math.abs(b.balance) <= 0.005);
+    });
+    if (!visibleRows.length) {
       box.appendChild(make('p', 'muted small', 'No accounts recorded.'));
       return;
     }
 
-    const moveMap = {};
-    if (movement) {
-      movement.forEach(function (m) { moveMap[m.institution] = m; });
-    }
+    const hasReport = !!(report && report.totals);
+    const visible = isRevealed();
+    visibleRows.forEach(function (b) {
+      const card = make('div', 'dash-acc-card' + (b.active === false ? ' is-off' : ''));
+      const top = make('div', 'dash-acc-top');
+      const nameWrap = make('div', 'dash-acc-name-wrap');
+      nameWrap.appendChild(make('span', 'dash-acc-name', b.institution || ''));
+      if (b.active === false) nameWrap.appendChild(make('span', 'chip-off', 'Inactive'));
+      top.appendChild(nameWrap);
+      if (b.type) top.appendChild(make('span', 'dash-acc-type', b.type));
+      card.appendChild(top);
 
-    balances.institutions.forEach(function (b) {
-      if (b.active === false && Math.abs(b.balance) <= 0.005) return;
-      const row = make('div', 'list-row' + (b.active === false ? ' is-off' : ''));
-      const main = make('div', 'list-main');
-      const title = make('div', 'list-title', b.institution);
-      if (b.active === false) title.appendChild(make('span', 'chip-off', 'Inactive'));
-      main.appendChild(title);
+      const bal = make('div', 'dash-acc-bal' + (visible ? (b.isNegative ? ' neg' : '') : ' is-masked'));
+      bal.textContent = visible ? taka(b.balance) : MASKED_AMOUNT;
+      card.appendChild(bal);
 
-      let subText;
-      if (typeof b.addMoney === 'number') {
-        const prefix = b.type ? b.type + ' \u00B7 ' : '';
-        const hasTx = b.addMoney > 0 || b.income > 0 || b.expense > 0;
-        subText = prefix + (hasTx
-          ? 'In +' + taka(b.addMoney + b.income) + ' / Out \u2212' + taka(b.expense)
-          : 'No transactions yet');
-      } else {
-        const m = moveMap[b.institution];
-        subText = m ? 'This month: +' + taka(m.deposits) + ' / -' + taka(m.withdrawals) : 'No movement this month';
-      }
-      main.appendChild(make('div', 'list-sub', subText));
-      row.appendChild(main);
-
-      const amt = make('div', 'list-amt' + (b.isNegative ? ' neg' : ''));
-      amt.textContent = taka(b.balance);
-      row.appendChild(amt);
-
-      box.appendChild(row);
+      const spent = hasReport ? findAccountSpent(report, b) : null;
+      card.appendChild(make('div', 'dash-acc-spent',
+        hasReport ? ('Spent: \u09F3 ' + Ui.money(spent)) : 'Spent: \u2014'));
+      box.appendChild(card);
     });
-
-    if (typeof balances.totalBalance === 'number') {
-      const total = make('div', 'total-line');
-      total.appendChild(make('span', '', 'Total balance'));
-      total.appendChild(make('span', balances.totalBalance < 0 ? 'neg' : '', taka(balances.totalBalance)));
-      box.appendChild(total);
-    }
   }
 
   function invalidateCache() {
     if (window.AppStore) AppStore.invalidate(['reports', 'balances', 'entries']);
   }
 
-  function setLoadingState(loading) {
+  const DASH_LOAD_KINDS = [
+    'inline', 'inline', 'inline', 'inline',
+    'inline', 'inline', 'inline', 'inline', 'inline', 'inline', 'inline',
+    'dash-accounts', 'box', 'list', 'list'
+  ];
+
+  function dashTargets() {
+    return [
+      $('dash-net-worth'), $('dash-total-balance'), $('dash-you-owe'), $('dash-owed-to-you'),
+      $('dash-income'), $('dash-expense'), $('dash-transfer-fees'),
+      $('dash-hero-balance'), $('dash-hero-badge'), $('dash-savings-rate'), $('dash-entries-count'),
+      $('dash-savings-list'), $('dash-daily-chart'), $('dash-category-list'), $('dash-recent-list')
+    ];
+  }
+
+  function setMonthLoading(loading) {
     const bar = $('dash-month-bar') || ($('dash-month-label') ? $('dash-month-label').closest('.month-bar') : null);
     if (bar) bar.classList.toggle('is-loading', loading);
-
-    const label = $('dash-month-label');
-    if (label) {
-      label.innerHTML = loading
-        ? '<span class="spinner-sm"></span> ' + monthLabel(month)
-        : monthLabel(month) + ' <span class="ml-chevron">▾</span>';
-    }
-
+    renderMonthLabelText($('dash-month-label'), loading);
     const prev = $('dash-prev');
     const next = $('dash-next');
     if (prev) prev.disabled = loading || month <= '2000-01';
     if (next) next.disabled = loading || month >= currentMonth();
-
-    const heroVal = $('dash-hero-balance');
-    const heroBadge = $('dash-hero-badge');
-    const metricIds = ['dash-income', 'dash-expense', 'dash-savings-rate', 'dash-entries-count'];
-
-    if (loading) {
-      if (heroVal) heroVal.classList.add('skeleton');
-      if (heroBadge) heroBadge.classList.add('skeleton');
-      metricIds.forEach(function (id) {
-        const el = $(id);
-        if (el) el.classList.add('skeleton');
-      });
-      $('dash-daily-chart').innerHTML = '<div class="skeleton skeleton-box"></div>';
-      $('dash-category-list').innerHTML = '<div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div>';
-      $('dash-recent-list').innerHTML = '<div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div>';
-      $('dash-savings-list').innerHTML = '<div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div>';
-    } else {
-      if (heroVal) { heroVal.classList.remove('skeleton'); heroVal.classList.add('fade-in'); }
-      if (heroBadge) { heroBadge.classList.remove('skeleton'); heroBadge.classList.add('fade-in'); }
-      metricIds.forEach(function (id) {
-        const el = $(id);
-        if (el) { el.classList.remove('skeleton'); el.classList.add('fade-in'); }
-      });
-    }
   }
 
-  function applyData(report, listRes, balances) {
+  function beginDashLoad(cached, retry) {
+    if (activeDashLoad) activeDashLoad.clear();
+    activeDashLoad = Ui.loadState(dashTargets(), {
+      cached: cached,
+      skeleton: DASH_LOAD_KINDS,
+      statusTarget: $('dash-status'),
+      retry: retry
+    });
+    return activeDashLoad;
+  }
+
+  function applyData(report, listRes, balances, opts) {
+    opts = opts || {};
+    lastReport = report || null;
     lastTotals = report && report.totals ? report.totals : null;
     lastTotalsMonth = lastTotals ? month : null;
+    lastBalances = balances || null;
+    renderWealth(balances);
+    renderFlow(report);
     if (lastTotals) {
-      renderHero(lastTotals);
-      renderMetrics(lastTotals);
-      renderDailyChart(report.daily);
-      renderCategories(report.expenseByCategory || [], lastTotals.expense);
-      renderSavings(balances, report.savingsMovement);
+      renderDailyChart(report.daily, true);
+      renderCategories(report.expenseByCategory || [], lastTotals.expense, true);
     } else {
-      renderHero(null);
-      renderMetrics(null);
-      renderDailyChart(null);
-      renderCategories([], 0);
-      renderSavings(balances, null);
+      renderDailyChart(null, false);
+      renderCategories([], 0, false);
     }
-    renderRecent(listRes ? listRes.entries : []);
+    renderAccounts(balances, report);
+    renderRecent(listRes);
+    if (opts.skipWidgets) return;
     if (window.BudgetView) BudgetView.loadDashCard(month);
-    if (window.DebtsView) DebtsView.loadDashCard();
+    if (window.DebtsView) DebtsView.loadDashCard(balances);
     if (typeof CategoryLimits !== 'undefined') CategoryLimits.loadDash(month);
     if (window.NotificationsManager && NotificationsManager.checkSnapshotStatus && report) {
       NotificationsManager.checkSnapshotStatus(month, report);
@@ -425,73 +514,163 @@ const DashboardView = (function () {
 
   async function load(force) {
     const my = ++seq;
+    const statusEl = $('dash-status');
+    if (statusEl) statusEl.textContent = '';
     updateGreeting();
     updateMonthBar();
 
     const asOf = todayLocal();
     const entryQuery = { month: month, limit: 5 };
     const hasStore = typeof AppStore !== 'undefined';
+    const retry = function () { load(true); };
+    const hasDisplayedMonth = !!lastReport && !!lastBalances && lastTotalsMonth === month;
+    const hasStorePair = hasStore && AppStore.has('report', month) && AppStore.has('balances', asOf);
+    const cachedBeforeBoot = force ? (hasStorePair || hasDisplayedMonth) : hasStorePair;
 
-    if (hasStore && !force && month === currentMonth() && !AppStore.has('report', month)) {
-      setLoadingState(true);
-      try {
-        await AppStore.bootstrap({ month: month, asOf: asOf });
-      } catch (e) {
-        /* fallback below handles errors cleanly */
+    let loading = beginDashLoad(cachedBeforeBoot, retry);
+    if (!cachedBeforeBoot) setMonthLoading(true);
+
+    let curReport = cachedBeforeBoot && hasDisplayedMonth ? lastReport : null;
+    let curListRes = null;
+    let curBalances = cachedBeforeBoot && hasDisplayedMonth ? lastBalances : null;
+
+    const finishSuccess = function (rep, lRes, bal) {
+      if (my !== seq) return;
+      curReport = rep;
+      curListRes = lRes;
+      curBalances = bal;
+      setMonthLoading(false);
+      if (!navigator.onLine && loading.isCached()) {
+        applyData(curReport, curListRes, curBalances);
+        loading.offline();
+      } else {
+        loading.clear();
+        applyData(curReport, curListRes, curBalances);
       }
-      if (my !== seq) return;
-    }
-
-    const hasCurrentMonthTotals = !!lastTotals && lastTotalsMonth === month;
-    const needSkeleton = !hasCurrentMonthTotals && (!hasStore || !AppStore.has('report', month));
-    if (needSkeleton) setLoadingState(true);
-
-    let curReport = null;
-    let curListRes = { entries: [] };
-    let curBalances = null;
-    const applyLatest = function () {
-      if (my !== seq) return;
-      applyData(curReport, curListRes, curBalances);
+      if (activeDashLoad === loading) activeDashLoad = null;
     };
 
     try {
-      const results = await Promise.all([
+      if (hasStore && !force && month === currentMonth() && (!AppStore.has('report', month) || !AppStore.has('balances', asOf))) {
+        const bootRes = await AppStore.bootstrap({ month: month, asOf: asOf });
+        if (my !== seq) {
+          if (activeDashLoad === loading) { loading.clear(); activeDashLoad = null; }
+          return;
+        }
+        if (bootRes && bootRes.offline && !AppStore.has('report', month)) {
+          setMonthLoading(false);
+          loading.offline();
+          if (activeDashLoad === loading) activeDashLoad = null;
+          return;
+        }
+      }
+
+      const settled = await Promise.allSettled([
         hasStore
-          ? AppStore.getReport(month, { force: !!force, onUpdate: function (r) { curReport = r; applyLatest(); } }).catch(function () { return null; })
-          : Api.call('getReport', { month: month }).catch(function () { return null; }),
+          ? AppStore.getReport(month, {
+              force: !!force,
+              onUpdate: function (r) {
+                if (my !== seq) return;
+                curReport = r;
+                applyData(curReport, curListRes, curBalances);
+              }
+            })
+          : Api.call('getReport', { month: month }),
         hasStore
-          ? AppStore.getEntries(entryQuery, { force: !!force, onUpdate: function (l) { curListRes = l; applyLatest(); } }).catch(function () { return { entries: [] }; })
-          : Api.call('listEntries', entryQuery).catch(function () { return { entries: [] }; }),
+          ? AppStore.getEntries(entryQuery, {
+              force: !!force,
+              onUpdate: function (l) {
+                if (my !== seq) return;
+                curListRes = l;
+                renderRecent(l);
+              }
+            })
+          : Api.call('listEntries', entryQuery),
         hasStore
-          ? AppStore.getBalances(asOf, { force: !!force, onUpdate: function (b) { curBalances = b; applyLatest(); } }).catch(function () { return null; })
-          : Api.call('getBalances', { asOf: asOf }).catch(function () { return null; })
+          ? AppStore.getBalances(asOf, {
+              force: !!force,
+              onUpdate: function (b) {
+                if (my !== seq) return;
+                curBalances = b;
+                applyData(curReport, curListRes, curBalances);
+              }
+            })
+          : Api.call('getBalances', { asOf: asOf })
       ]);
 
-      if (my !== seq) return;
+      if (my !== seq) {
+        if (activeDashLoad === loading) { loading.clear(); activeDashLoad = null; }
+        return;
+      }
 
-      curReport = results[0];
-      curListRes = results[1];
-      curBalances = results[2];
+      const reportOk = settled[0].status === 'fulfilled' && !!settled[0].value;
+      const entriesOk = settled[1].status === 'fulfilled' && !!settled[1].value;
+      const balancesOk = settled[2].status === 'fulfilled' && !!settled[2].value;
 
-      setLoadingState(false);
-      applyData(curReport, curListRes, curBalances);
-      if (hasStore) AppStore.schedulePrefetch(month);
+      if (reportOk && balancesOk) {
+        finishSuccess(settled[0].value, entriesOk ? settled[1].value : null, settled[2].value);
+        if (hasStore) AppStore.schedulePrefetch(month);
+        return;
+      }
+
+      setMonthLoading(false);
+
+      if (!reportOk && !balancesOk) {
+        if (loading.isCached() && curReport && curBalances) {
+          applyData(curReport, entriesOk ? settled[1].value : curListRes, curBalances);
+          if (!navigator.onLine) loading.offline();
+          else loading.fail({ keepContent: true });
+        } else {
+          lastReport = null;
+          lastTotals = null;
+          lastTotalsMonth = null;
+          lastBalances = null;
+          if (!navigator.onLine) loading.offline();
+          else loading.fail();
+        }
+        if (activeDashLoad === loading) activeDashLoad = null;
+        return;
+      }
+
+      // Partial failure (only getReport OR only getBalances succeeded)
+      const partReport = reportOk ? settled[0].value : (loading.isCached() ? curReport : null);
+      const partBalances = balancesOk ? settled[2].value : (loading.isCached() ? curBalances : null);
+      const partEntries = entriesOk ? settled[1].value : null;
+      applyData(partReport, partEntries, partBalances);
+      if (!navigator.onLine) loading.offline({ keepContent: true });
+      else loading.fail({ keepContent: true });
+      if (activeDashLoad === loading) activeDashLoad = null;
 
     } catch (e) {
-      if (my === seq) {
-        setLoadingState(false);
+      if (my !== seq) return;
+      setMonthLoading(false);
+      if (loading.isCached() && curReport && curBalances) {
+        applyData(curReport, curListRes, curBalances);
+        if (!navigator.onLine) loading.offline();
+        else loading.fail({ keepContent: true });
+      } else {
+        lastReport = null;
         lastTotals = null;
         lastTotalsMonth = null;
-        renderHero(null);
-        renderMetrics(null);
+        lastBalances = null;
+        if (!navigator.onLine) loading.offline();
+        else loading.fail();
       }
+      if (activeDashLoad === loading) activeDashLoad = null;
     }
   }
 
   function clear() {
     invalidateCache();   // never keep the previous session's numbers after a log out
+    seq++;
+    if (activeDashLoad) { activeDashLoad.clear(); activeDashLoad = null; }
+    lastReport = null;
     lastTotals = null;
     lastTotalsMonth = null;
+    lastBalances = null;
+    setMonthLoading(false);
+    const statusEl = $('dash-status');
+    if (statusEl) statusEl.textContent = '';
     hideAmounts();
     $('dash-daily-chart').textContent = '';
     $('dash-category-list').textContent = '';
@@ -541,11 +720,14 @@ const DashboardView = (function () {
       });
     }
 
-    // Handle data-goto quick buttons
+    // Handle data-goto quick buttons (routes Ledger sub-tabs before view change)
     document.addEventListener('click', function (e) {
       const btn = e.target.closest('[data-goto]');
       if (btn && btn.dataset.goto) {
         e.preventDefault();
+        if (btn.dataset.goto === 'ledger' && btn.dataset.lsub && window.AppShell && AppShell.setLedgerTab) {
+          AppShell.setLedgerTab(btn.dataset.lsub, { persist: true });
+        }
         window.dispatchEvent(new CustomEvent('goto-view', { detail: btn.dataset.goto }));
       }
     });
@@ -557,6 +739,7 @@ const DashboardView = (function () {
     clear: clear,
     load: load,
     invalidateCache: invalidateCache,
+    isRevealed: isRevealed,
     getMonth: function () { return month; }
   };
   if (typeof window !== 'undefined') window.DashboardView = api;

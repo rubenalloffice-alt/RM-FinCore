@@ -185,17 +185,17 @@
       <button class="nav-item active" data-view="dashboard" title="Dashboard">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg><span>Dashboard</span>
       </button>
-      <button class="nav-item" data-view="add" title="Add Entry">
+      <button class="nav-item" data-view="add" title="Add Entry" aria-label="Add Entry">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add</span>
       </button>
-      <button class="nav-item" data-view="entries" title="Entries">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span>Entries</span>
+      <button class="nav-item" data-view="ledger" title="Ledger" aria-label="Ledger">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M8 7h8M8 11h8"/></svg><span>Ledger</span>
       </button>
       <button class="nav-item" data-view="budget" title="Budget">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/></svg><span>Budget</span>
       </button>
-      <button class="nav-item" data-view="reports" title="Reports">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Reports</span>
+      <button class="nav-item" data-view="wallet" title="Wallet">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M16 12h5v4h-5a2 2 0 0 1 0-4z"/></svg><span>Wallet</span>
       </button>
       <button class="nav-item" data-view="settings" title="Settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.3 3h-4l-.3 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.3 2.7h4l.3-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg><span>Settings</span>
@@ -233,6 +233,9 @@
           <button id="btn-top-notif" class="topbar-btn notif-btn" type="button" title="Notifications &amp; Tasks" aria-label="Notifications">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span id="notif-badge" class="notif-badge" hidden>0</span>
+          </button>
+          <button id="btn-top-settings" class="topbar-btn mobile-settings-btn" type="button" title="Settings" aria-label="Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.3 3h-4l-.3 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.3 2.7h4l.3-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg>
           </button>
           <button id="btn-mobile-lock" class="topbar-btn mobile-lock-btn" type="button" title="Log Out" aria-label="Log Out">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -272,61 +275,100 @@
           </div>
         </div>
 
-        <!-- FinTrack Hero Gradient Balance Card -->
-        <div class="dash-hero-card">
+        <div id="dash-status" class="dash-status" aria-live="polite"></div>
+
+        <!-- Card 1: Total Money & Net Worth (DASH-01) -->
+        <div id="dash-wealth-card" class="dash-hero-card dash-wealth-card">
           <div class="dash-hero-top">
             <div>
               <div class="dash-hero-k-row">
-                <span class="dash-hero-k">Net Saved this Month</span>
+                <span class="dash-hero-k">Net Worth</span>
                 <button id="btn-dash-privacy" class="dash-privacy-btn" type="button" aria-pressed="false" aria-label="Show amounts for 40 seconds" title="Show the hidden figures for 40 seconds">
                   <svg class="eye-open" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                   <svg class="eye-closed" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
                   <span id="dash-privacy-text">Show</span>
                 </button>
               </div>
-              <div id="dash-hero-balance" class="dash-hero-v is-masked">৳ ••••••</div>
+              <div id="dash-net-worth" class="dash-hero-v is-masked">৳ ••••••</div>
             </div>
-            <span id="dash-hero-badge" class="dash-hero-badge">0% Saved</span>
+            <span id="dash-wealth-asof" class="dash-wealth-asof">Live as of —</span>
           </div>
-          
+
+          <div class="dash-wealth-grid">
+            <div class="dash-wealth-tile">
+              <span class="dash-wealth-sub-k">Total money</span>
+              <span id="dash-total-balance" class="dash-wealth-sub-v is-masked">৳ ••••••</span>
+            </div>
+            <div class="dash-wealth-tile">
+              <span class="dash-wealth-sub-k">You owe</span>
+              <span id="dash-you-owe" class="dash-wealth-sub-v is-masked">৳ ••••••</span>
+            </div>
+            <div class="dash-wealth-tile">
+              <span class="dash-wealth-sub-k">Owed to you</span>
+              <span id="dash-owed-to-you" class="dash-wealth-sub-v is-masked">৳ ••••••</span>
+            </div>
+          </div>
+
           <div class="dash-hero-quick-actions">
             <button class="btn dash-action-btn primary-action" type="button" data-goto="add">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
               <span>Add Entry</span>
             </button>
-            <button class="btn dash-action-btn" type="button" data-goto="entries">
+            <button class="btn dash-action-btn" type="button" data-goto="ledger" data-lsub="entries">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
               <span>Ledger</span>
             </button>
-            <button class="btn dash-action-btn" type="button" data-goto="reports">
+            <button class="btn dash-action-btn" type="button" data-goto="ledger" data-lsub="reports">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
               <span>Reports</span>
             </button>
           </div>
         </div>
 
-        <!-- 4 FinTrack Metric Cards Grid -->
-        <div class="dash-metrics-grid">
-          <div class="card dash-metric-card">
-            <span class="dash-metric-k">Monthly Income</span>
-            <div id="dash-income" class="dash-metric-v pos is-masked">৳ ••••••</div>
-            <span class="dash-metric-sub">Earned this month</span>
+        <!-- Card 2: Monthly Spent, Transfer Fees, Income & Savings Summary (DASH-01) -->
+        <div id="dash-flow-card" class="card dash-flow-card">
+          <div class="dash-card-head">
+            <h3>Monthly Flow</h3>
+            <span id="dash-flow-month" class="muted small">Month</span>
           </div>
-          <div class="card dash-metric-card">
-            <span class="dash-metric-k">Monthly Expenses</span>
-            <div id="dash-expense" class="dash-metric-v neg">৳ 0.00</div>
-            <span class="dash-metric-sub">Spent this month</span>
+          <div class="dash-flow-main">
+            <div class="dash-metric-card dash-flow-box">
+              <span class="dash-metric-k">Monthly Spent</span>
+              <div id="dash-expense" class="dash-metric-v neg">৳ 0.00</div>
+              <span id="dash-transfer-fees" class="dash-metric-sub dash-fee-sub">Incl. transfer fees: ৳ 0.00</span>
+            </div>
+            <div class="dash-metric-card dash-flow-box">
+              <span class="dash-metric-k">Monthly Income</span>
+              <div id="dash-income" class="dash-metric-v pos is-masked">৳ ••••••</div>
+              <span class="dash-metric-sub">Earned this month</span>
+            </div>
           </div>
-          <div class="card dash-metric-card">
-            <span class="dash-metric-k">Savings Rate</span>
-            <div id="dash-savings-rate" class="dash-metric-v is-masked">••%</div>
-            <span class="dash-metric-sub">Of income saved</span>
+          <div class="dash-flow-strip">
+            <div class="dash-strip-cell">
+              <span class="dash-strip-k">Net saved</span>
+              <div class="dash-strip-val-row">
+                <span id="dash-hero-balance" class="dash-strip-v is-masked">৳ ••••••</span>
+                <span id="dash-hero-badge" class="dash-hero-badge">••% saved</span>
+              </div>
+            </div>
+            <div class="dash-strip-cell">
+              <span class="dash-strip-k">Savings rate</span>
+              <span id="dash-savings-rate" class="dash-strip-v is-masked">••%</span>
+            </div>
+            <div class="dash-strip-cell">
+              <span class="dash-strip-k">Entries</span>
+              <span id="dash-entries-count" class="dash-strip-v">0</span>
+            </div>
           </div>
-          <div class="card dash-metric-card">
-            <span class="dash-metric-k">Total Entries</span>
-            <div id="dash-entries-count" class="dash-metric-v">0</div>
-            <span class="dash-metric-sub">Recorded entries</span>
+        </div>
+
+        <!-- Card 3: Per-Account Live Balance & Monthly Spent (DASH-02) -->
+        <div id="dash-savings-card" class="card dash-savings-card">
+          <div class="dash-card-head">
+            <h3>Accounts &amp; Balances</h3>
+            <span id="dash-accounts-sub" class="muted small">Current balances (today)</span>
           </div>
+          <div id="dash-savings-list" class="dash-savings-list dash-acc-grid"></div>
         </div>
 
         <!-- Budget card -->
@@ -348,7 +390,7 @@
           <div id="dash-limits-body"></div>
         </div>
 
-        <!-- G3: Borrowed & Lent card -->
+        <!-- G3: Borrowed & Lent card (open loans summary) -->
         <div id="dash-debts-card" class="card dash-debts-card">
           <div class="dash-card-head">
             <h3>Borrowed &amp; Lent</h3>
@@ -370,29 +412,19 @@
           <div class="card dash-cats-card">
             <div class="dash-card-head">
               <h3>Spending by Category</h3>
-              <button class="btn ghost small" type="button" data-goto="reports">Full report &rarr;</button>
+              <button class="btn ghost small" type="button" data-goto="ledger" data-lsub="reports">Full report &rarr;</button>
             </div>
             <div id="dash-category-list" class="dash-category-list"></div>
           </div>
         </div>
 
-        <!-- Bottom 2-Column Section (Recent Transactions + Account Balances) -->
-        <div class="dash-grid-2">
-          <div class="card dash-recent-card">
-            <div class="dash-card-head">
-              <h3>Recent Transactions</h3>
-              <button class="btn ghost small" type="button" data-goto="entries">View all &rarr;</button>
-            </div>
-            <div id="dash-recent-list" class="dash-recent-list"></div>
+        <!-- Recent Transactions -->
+        <div class="card dash-recent-card">
+          <div class="dash-card-head">
+            <h3>Recent Transactions</h3>
+            <button class="btn ghost small" type="button" data-goto="ledger" data-lsub="entries">View all &rarr;</button>
           </div>
-
-          <div class="card dash-savings-card">
-            <div class="dash-card-head">
-              <h3>Accounts &amp; Balances</h3>
-              <span class="muted small">Current balances</span>
-            </div>
-            <div id="dash-savings-list" class="dash-savings-list"></div>
-          </div>
+          <div id="dash-recent-list" class="dash-recent-list"></div>
         </div>
       </section>
 
@@ -428,6 +460,7 @@
             <button type="button" class="seg-btn" data-type="Income">Income</button>
             <button type="button" class="seg-btn active" data-type="Expense">Expense</button>
             <button type="button" class="seg-btn" data-type="Add Money">Add Money</button>
+            <button type="button" class="seg-btn" data-type="Transfer">Transfer</button>
           </div>
           <p id="seg-legacy" class="seg-legacy" hidden></p>
           <p id="add-money-hint" class="field-hint" hidden>For starting balances and corrections. Salary and other income: use Income.</p>
@@ -445,7 +478,7 @@
             </div>
           </div>
 
-          <div class="grid2">
+          <div class="grid2" id="field-currency-row">
             <div class="field">
               <label for="f-currency">Currency</label>
               <select id="f-currency"></select>
@@ -457,6 +490,12 @@
               <p class="ferr" data-for="rate"></p>
             </div>
           </div>
+          <div class="field rate-confirm-row" id="field-rate-confirm" hidden>
+            <label class="check-label" for="f-rate-confirm">
+              <input id="f-rate-confirm" type="checkbox">
+              <span>I confirm the exchange rate is 1</span>
+            </label>
+          </div>
           <p id="bdt-preview" class="preview" hidden></p>
 
           <div id="entry-lines" class="entry-lines"></div>
@@ -467,7 +506,7 @@
             <span id="entry-line-limit-hint" class="muted small" hidden>Maximum 20 lines per entry.</span>
             <span id="entry-batch-total" class="entry-batch-total" hidden></span>
           </div>
-          <p id="entry-multi-line-hint" class="muted small" hidden>Charge/fee and plan link are only for single-line entries.</p>
+          <p id="entry-multi-line-hint" class="muted small" hidden>Plan link is only for single-line entries.</p>
 
           <div class="field" id="field-plan" hidden>
             <label for="f-plan">Link to Budget Plan (optional)</label>
@@ -476,17 +515,45 @@
           </div>
           <p id="plan-offline-msg" class="muted small" hidden>Linking a plan needs internet</p>
 
-          <div id="field-fee-group" class="grid2 fee-grid">
+          <div id="transfer-fields" hidden>
+            <div class="grid2">
+              <div class="field">
+                <label for="t-from">From account</label>
+                <select id="t-from"></select>
+                <p class="ferr" data-for="fromAccount"></p>
+              </div>
+              <div class="field">
+                <label for="t-to">To account</label>
+                <select id="t-to"></select>
+                <p class="ferr" data-for="toAccount"></p>
+              </div>
+            </div>
             <div class="field">
-              <label for="f-fee">Charge / Fee (optional)</label>
-              <input id="f-fee" type="text" inputmode="decimal" placeholder="0.00">
-              <p class="ferr" data-for="fee"></p>
+              <label for="t-amount">Amount (BDT)</label>
+              <input id="t-amount" type="text" inputmode="decimal" placeholder="0.00">
+              <p class="ferr" data-for="amount"></p>
             </div>
-            <div class="field" id="field-fee-cat">
-              <label for="f-fee-cat">Fee category</label>
-              <select id="f-fee-cat"></select>
-              <p class="ferr" data-for="feeCategory"></p>
+            <div class="field">
+              <label for="t-note">Note (optional)</label>
+              <input id="t-note" type="text" maxlength="5000" placeholder="e.g. Monthly wallet top-up">
+              <p class="ferr" data-for="note"></p>
             </div>
+            <div class="transfer-fee-toggle-row">
+              <button id="btn-toggle-fee" class="btn ghost small" type="button">+ Add fee</button>
+            </div>
+            <div id="transfer-fee-group" class="grid2" hidden>
+              <div class="field">
+                <label for="t-fee">Fee (optional, BDT)</label>
+                <input id="t-fee" type="text" inputmode="decimal" placeholder="0.00">
+                <p class="ferr" data-for="fee"></p>
+              </div>
+              <div class="field">
+                <label for="t-fee-cat">Fee category</label>
+                <select id="t-fee-cat"></select>
+                <p class="ferr" data-for="feeCategory"></p>
+              </div>
+            </div>
+            <p id="transfer-preview" class="preview" hidden></p>
           </div>
 
           <p id="entry-msg" class="msg" role="alert"></p>
@@ -497,13 +564,8 @@
         </form>
       </section>
 
-      <!-- BUDGET & DEBTS -->
+      <!-- BUDGET -->
       <section id="view-budget" class="view" hidden>
-        <div class="bd-subnav" role="tablist" aria-label="Budget and Debts">
-          <button type="button" id="tab-bd-budgets" class="bd-sub-btn active" role="tab" aria-selected="true" data-sub="budgets">Budgets</button>
-          <button type="button" id="tab-bd-debts" class="bd-sub-btn" role="tab" aria-selected="false" data-sub="debts">Debts (Borrowed / Lent)</button>
-        </div>
-
         <div id="bd-panel-budgets">
           <div class="card bd-top">
             <select id="bd-select" aria-label="Choose budget" hidden></select>
@@ -526,81 +588,13 @@
           <div id="bd-summary" class="card bd-summary" hidden></div>
           <div id="bd-items"></div>
         </div>
-
-        <div id="bd-panel-debts" hidden>
-          <div id="db-summary" class="card bd-summary"></div>
-          <div id="db-actions" class="bd-addbar">
-            <button id="db-add-borrowed" class="btn primary" type="button">+ Borrowed (I owe)</button>
-            <button id="db-add-lent" class="btn" type="button">+ Lent (Owed to me)</button>
-          </div>
-          <div class="db-filter-row" role="group" aria-label="Filter debts">
-            <button type="button" class="btn small ghost db-filter-btn active" data-filter="all">All</button>
-            <button type="button" class="btn small ghost db-filter-btn" data-filter="Borrowed">Borrowed</button>
-            <button type="button" class="btn small ghost db-filter-btn" data-filter="Lent">Lent</button>
-            <button type="button" class="btn small ghost db-filter-btn" data-filter="open">Open only</button>
-          </div>
-          <div id="db-list"></div>
-        </div>
       </section>
 
       <dialog id="bd-dialog" class="bd-dialog"><form id="bd-form" novalidate autocomplete="off"></form></dialog>
       <dialog id="db-dialog" class="bd-dialog"><form id="db-form" novalidate autocomplete="off"></form></dialog>
 
-      <!-- ENTRIES LIST -->
-      <section id="view-entries" class="view" hidden>
-        <div class="month-bar">
-          <button id="m-prev" class="btn ghost icon" type="button" aria-label="Previous month">&#8249;</button>
-          <div id="m-label" class="month-label">Month</div>
-          <button id="m-next" class="btn ghost icon" type="button" aria-label="Next month">&#8250;</button>
-        </div>
-
-        <div class="tiles">
-          <div class="tile"><span class="tile-k">Income</span><span id="t-income" class="tile-v ok">-</span></div>
-          <div class="tile"><span class="tile-k">Expense</span><span id="t-expense" class="tile-v bad">-</span></div>
-          <div class="tile"><span class="tile-k">Net saved</span><span id="t-net" class="tile-v">-</span></div>
-        </div>
-        <p class="muted small">Totals cover the whole month. Filters change only the list below.</p>
-
-        <div class="card filters">
-          <div class="grid2">
-            <div class="field">
-              <label for="q-type">Type</label>
-              <select id="q-type">
-                <option value="">All types</option>
-                <option value="Income">Income</option>
-                <option value="Expense">Expense</option>
-                <option value="Add Money">Add Money</option>
-                <option value="Deposit">Deposit</option>
-                <option value="Withdrawal">Withdrawal</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="q-search">Search</label>
-              <input id="q-search" type="search" maxlength="100" placeholder="Details, category, account...">
-            </div>
-          </div>
-          <details class="more">
-            <summary>More filters</summary>
-            <div class="grid2">
-              <div class="field">
-                <label for="q-category">Category</label>
-                <select id="q-category"><option value="">All</option></select>
-              </div>
-              <div class="field">
-                <label for="q-institution">Account</label>
-                <select id="q-institution"><option value="">All</option></select>
-              </div>
-            </div>
-            <label class="check"><input id="q-deleted" type="checkbox"> Show deleted entries</label>
-          </details>
-        </div>
-
-        <p id="list-info" class="muted small"></p>
-        <div id="entry-list" class="entry-list"></div>
-      </section>
-
-      <!-- REPORTS -->
-      <section id="view-reports" class="view" hidden>
+      <!-- LEDGER (ENTRIES | REPORTS) -->
+      <section id="view-ledger" class="view" hidden>
         <div id="r-print-head" class="print-head">
           <img class="print-logo" src="icons/logo.png" alt="RM FinCore">
           <div class="print-head-text">
@@ -608,53 +602,148 @@
             <p id="r-print-sub"></p>
           </div>
         </div>
-        <div class="month-bar">
-          <button id="r-prev" class="btn ghost icon" type="button" aria-label="Previous month">&#8249;</button>
-          <div id="r-label" class="month-label">Month</div>
-          <button id="r-next" class="btn ghost icon" type="button" aria-label="Next month">&#8250;</button>
-        </div>
-        <p id="r-status" class="muted small"></p>
 
-        <div class="tiles four">
-          <div class="tile"><span class="tile-k">Income</span><span id="r-income" class="tile-v ok">-</span></div>
-          <div class="tile"><span class="tile-k">Expense</span><span id="r-expense" class="tile-v bad">-</span></div>
-          <div class="tile"><span class="tile-k">Net saved</span><span id="r-net" class="tile-v">-</span></div>
-          <div class="tile"><span class="tile-k">Entries</span><span id="r-count" class="tile-v">-</span></div>
+        <div id="lgr-month-bar" class="month-bar">
+          <button id="lgr-prev" class="btn ghost icon" type="button" aria-label="Previous month">&#8249;</button>
+          <div id="lgr-label" class="month-label">Month</div>
+          <button id="lgr-next" class="btn ghost icon" type="button" aria-label="Next month">&#8250;</button>
         </div>
 
-        <div id="r-compare" class="card"></div>
-
-        <div class="cols2">
-          <div class="card"><h3>Expenses by category</h3><div id="r-exp-cats"></div></div>
-          <div class="card"><h3>Income by category</h3><div id="r-inc-cats"></div></div>
+        <div class="bd-subnav" role="tablist" aria-label="Ledger sections">
+          <button type="button" id="tab-lgr-entries" class="bd-sub-btn active" role="tab" aria-selected="true" data-lsub="entries">Entries</button>
+          <button type="button" id="tab-lgr-reports" class="bd-sub-btn" role="tab" aria-selected="false" data-lsub="reports">Reports</button>
         </div>
 
-        <div class="card">
-          <h3>Daily expenses</h3>
-          <div id="r-daily"></div>
-          <p id="r-daily-note" class="muted small"></p>
-        </div>
-
-        <div class="cols2">
-          <div class="card"><h3>Biggest expenses</h3><div id="r-top"></div></div>
-          <div class="card"><h3>Accounts</h3><div id="r-savings"></div></div>
-        </div>
-
-        <div id="r-budget-card" class="card r-budget-card">
-          <div class="dash-card-head">
-            <h3 id="r-budget-title">Budget vs actual</h3>
-            <select id="r-budget-select" class="bd-dash-select no-print" aria-label="Choose budget" hidden></select>
+        <div id="lgr-panel-entries">
+          <div class="tiles">
+            <div class="tile"><span class="tile-k">Income</span><span id="t-income" class="tile-v ok">-</span></div>
+            <div class="tile"><span class="tile-k">Expense</span><span id="t-expense" class="tile-v bad">-</span></div>
+            <div class="tile"><span class="tile-k">Net saved</span><span id="t-net" class="tile-v">-</span></div>
           </div>
-          <div id="r-budget-body"></div>
+          <p class="muted small">Totals cover the whole month. Filters change only the list below.</p>
+
+          <div class="card filters">
+            <div class="grid2">
+              <div class="field">
+                <label for="q-type">Type</label>
+                <select id="q-type">
+                  <option value="">All types</option>
+                  <option value="Income">Income</option>
+                  <option value="Expense">Expense</option>
+                  <option value="Add Money">Add Money</option>
+                  <option value="Transfer Out">Transfer Out</option>
+                  <option value="Transfer In">Transfer In</option>
+                  <option value="Deposit">Deposit</option>
+                  <option value="Withdrawal">Withdrawal</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="q-search">Search</label>
+                <input id="q-search" type="search" maxlength="100" placeholder="Details, category, account...">
+              </div>
+            </div>
+            <details class="more">
+              <summary>More filters</summary>
+              <div class="grid2">
+                <div class="field">
+                  <label for="q-category">Category</label>
+                  <select id="q-category"><option value="">All</option></select>
+                </div>
+                <div class="field">
+                  <label for="q-institution">Account</label>
+                  <select id="q-institution"><option value="">All</option></select>
+                </div>
+              </div>
+              <label class="check"><input id="q-deleted" type="checkbox"> Show deleted entries</label>
+            </details>
+          </div>
+
+          <p id="entries-msg" class="msg" role="alert"></p>
+          <p id="list-info" class="muted small"></p>
+          <div id="entry-list" class="entry-list"></div>
         </div>
 
-        <div class="card">
-          <h3>Month snapshot</h3>
-          <p id="r-snap-text" class="muted"></p>
-          <div class="row">
-            <button id="r-snap-btn" class="btn primary" type="button">Save snapshot</button>
-            <button id="r-print" class="btn ghost" type="button">Save as PDF</button>
+        <div id="lgr-panel-reports" hidden>
+          <p id="r-status" class="muted small"></p>
+
+          <div class="tiles four">
+            <div class="tile"><span class="tile-k">Income</span><span id="r-income" class="tile-v ok">-</span></div>
+            <div class="tile"><span class="tile-k">Expense</span><span id="r-expense" class="tile-v bad">-</span></div>
+            <div class="tile"><span class="tile-k">Net saved</span><span id="r-net" class="tile-v">-</span></div>
+            <div class="tile"><span class="tile-k">Entries</span><span id="r-count" class="tile-v">-</span></div>
           </div>
+
+          <div id="r-compare" class="card"></div>
+
+          <div class="cols2">
+            <div class="card"><h3>Expenses by category</h3><div id="r-exp-cats"></div></div>
+            <div class="card"><h3>Income by category</h3><div id="r-inc-cats"></div></div>
+          </div>
+
+          <div class="card">
+            <h3>Daily expenses</h3>
+            <div id="r-daily"></div>
+            <p id="r-daily-note" class="muted small"></p>
+          </div>
+
+          <div class="cols2">
+            <div class="card"><h3>Biggest expenses</h3><div id="r-top"></div></div>
+            <div class="card"><h3>Accounts</h3><div id="r-savings"></div></div>
+          </div>
+
+          <div id="r-budget-card" class="card r-budget-card">
+            <div class="dash-card-head">
+              <h3 id="r-budget-title">Budget vs actual</h3>
+              <select id="r-budget-select" class="bd-dash-select no-print" aria-label="Choose budget" hidden></select>
+            </div>
+            <div id="r-budget-body"></div>
+          </div>
+
+          <div class="card">
+            <h3>Month snapshot</h3>
+            <p id="r-snap-text" class="muted"></p>
+            <div class="row">
+              <button id="r-snap-btn" class="btn primary" type="button">Save snapshot</button>
+              <button id="r-print" class="btn ghost" type="button">Save as PDF</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- WALLET (ACCOUNTS | LOANS) -->
+      <section id="view-wallet" class="view" hidden>
+        <div class="bd-subnav" role="tablist" aria-label="Wallet sections">
+          <button type="button" id="tab-wlt-accounts" class="bd-sub-btn active" role="tab" aria-selected="true" data-wsub="accounts">Accounts</button>
+          <button type="button" id="tab-wlt-loans" class="bd-sub-btn" role="tab" aria-selected="false" data-wsub="loans">Loans</button>
+        </div>
+
+        <div id="wlt-panel-accounts">
+          <div class="card">
+            <div class="dash-card-head">
+              <div>
+                <h3>Accounts</h3>
+                <p class="muted small">Current balances across your accounts. Transfers and loans update balances automatically.</p>
+              </div>
+              <button id="wlt-manage-accounts" class="btn small ghost" type="button">Manage accounts</button>
+            </div>
+            <div id="wlt-accounts-list"></div>
+          </div>
+        </div>
+
+        <div id="wlt-panel-loans" hidden>
+          <div id="db-msg" class="msg wlt-msg" role="alert" hidden></div>
+          <div id="db-summary" class="card bd-summary"></div>
+          <div id="db-actions" class="bd-addbar">
+            <button id="db-add-borrowed" class="btn primary" type="button">I borrowed</button>
+            <button id="db-add-lent" class="btn" type="button">I lent</button>
+          </div>
+          <div class="db-filter-row" role="group" aria-label="Filter loans">
+            <button type="button" class="btn small ghost db-filter-btn active" data-filter="all">All</button>
+            <button type="button" class="btn small ghost db-filter-btn" data-filter="Borrowed">Borrowed</button>
+            <button type="button" class="btn small ghost db-filter-btn" data-filter="Lent">Lent</button>
+            <button type="button" class="btn small ghost db-filter-btn" data-filter="open">Open only</button>
+          </div>
+          <div id="db-list"></div>
         </div>
       </section>
 
@@ -850,6 +939,16 @@
           </div>
           <p class="notif-section-desc">Tap a plan to open the Add Entry form, already filled. Nothing is saved until you press Save.</p>
           <div id="notif-plans-list" class="notif-plan-list"></div>
+        </div>
+
+        <!-- 1c. Loan reminders -->
+        <div id="notif-section-loans" class="notif-section" hidden>
+          <div class="notif-section-head">
+            <span class="notif-section-tag tag-warning">Loan Reminders</span>
+            <span id="notif-loans-count" class="notif-section-count"></span>
+          </div>
+          <p class="notif-section-desc">Tap a loan reminder to open it in Wallet &rarr; Loans.</p>
+          <div id="notif-loans-list" class="notif-plan-list"></div>
         </div>
 
         <!-- 2. Snapshot To-Do Section -->
