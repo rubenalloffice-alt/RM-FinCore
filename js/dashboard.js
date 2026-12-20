@@ -78,6 +78,10 @@ const DashboardView = (function () {
 
   function updateMonthBar() {
     renderMonthLabelText($('dash-month-label'), false);
+    if ($('dash-flow-month')) $('dash-flow-month').textContent = monthLabel(month);
+    if ($('dash-accounts-sub')) {
+      $('dash-accounts-sub').textContent = 'Current balances (today) \u00B7 Spent for ' + monthLabel(month);
+    }
     $('dash-prev').disabled = month <= '2000-01';
     $('dash-next').disabled = month >= currentMonth();
   }
@@ -565,37 +569,48 @@ const DashboardView = (function () {
         }
       }
 
+      const online = navigator.onLine;
+      const canFetchReport = online || (hasStore && !force && AppStore.has('report', month));
+      const canFetchEntries = online || (hasStore && !force && AppStore.has('entries', entryQuery));
+      const canFetchBalances = online || (hasStore && !force && AppStore.has('balances', asOf));
+
       const settled = await Promise.allSettled([
-        hasStore
-          ? AppStore.getReport(month, {
-              force: !!force,
-              onUpdate: function (r) {
-                if (my !== seq) return;
-                curReport = r;
-                applyData(curReport, curListRes, curBalances);
-              }
-            })
-          : Api.call('getReport', { month: month }),
-        hasStore
-          ? AppStore.getEntries(entryQuery, {
-              force: !!force,
-              onUpdate: function (l) {
-                if (my !== seq) return;
-                curListRes = l;
-                renderRecent(l);
-              }
-            })
-          : Api.call('listEntries', entryQuery),
-        hasStore
-          ? AppStore.getBalances(asOf, {
-              force: !!force,
-              onUpdate: function (b) {
-                if (my !== seq) return;
-                curBalances = b;
-                applyData(curReport, curListRes, curBalances);
-              }
-            })
-          : Api.call('getBalances', { asOf: asOf })
+        canFetchReport
+          ? (hasStore
+              ? AppStore.getReport(month, {
+                  force: !!force,
+                  onUpdate: function (r) {
+                    if (my !== seq) return;
+                    curReport = r;
+                    applyData(curReport, curListRes, curBalances);
+                  }
+                })
+              : Api.call('getReport', { month: month }))
+          : Promise.reject(new Error('OFFLINE')),
+        canFetchEntries
+          ? (hasStore
+              ? AppStore.getEntries(entryQuery, {
+                  force: !!force,
+                  onUpdate: function (l) {
+                    if (my !== seq) return;
+                    curListRes = l;
+                    renderRecent(l);
+                  }
+                })
+              : Api.call('listEntries', entryQuery))
+          : Promise.reject(new Error('OFFLINE')),
+        canFetchBalances
+          ? (hasStore
+              ? AppStore.getBalances(asOf, {
+                  force: !!force,
+                  onUpdate: function (b) {
+                    if (my !== seq) return;
+                    curBalances = b;
+                    applyData(curReport, curListRes, curBalances);
+                  }
+                })
+              : Api.call('getBalances', { asOf: asOf }))
+          : Promise.reject(new Error('OFFLINE'))
       ]);
 
       if (my !== seq) {

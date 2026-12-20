@@ -2602,7 +2602,7 @@ textarea {
   gap: 8px;
 }
 
-.dash-action-btn:hover {
+.dash-action-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.28);
   border-color: rgba(255, 255, 255, 0.4);
   transform: translateY(-1px);
@@ -2615,7 +2615,7 @@ textarea {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
 }
 
-.dash-action-btn.primary-action:hover {
+.dash-action-btn.primary-action:hover:not(:disabled) {
   background: #f8fafc;
   filter: none;
 }

@@ -1066,8 +1066,9 @@ const DebtsView = (function () {
     renderDashCard(lastDashBalances);
     if (!Api.getToken()) return;
     if (!navigator.onLine && !(window.AppStore && AppStore.has('debts'))) return;
+    if (openingDebt) return;
     const wlt = $('view-wallet');
-    if (wlt && !wlt.hidden && walletTab === 'loans' && debts.length) return;
+    if (wlt && !wlt.hidden && walletTab === 'loans' && (debts.length || activeDebtLoad)) return;
     await reload(false);
   }
 
@@ -1112,28 +1113,28 @@ const DebtsView = (function () {
         });
       }
       window.dispatchEvent(new CustomEvent('goto-view', { detail: 'wallet' }));
+      if (window.AppStore && AppStore.waitBootstrap) await AppStore.waitBootstrap();
+      await reload(false);
+      const card = Array.prototype.find.call(
+        document.querySelectorAll('#db-list [data-debt-id]'),
+        function (el) { return el.dataset.debtId === id; }
+      );
+      if (!card) {
+        highlightedDebtId = '';
+        showBanner(NOT_FOUND_MSG);
+        Ui.toast(NOT_FOUND_MSG, null, 'warn');
+        return;
+      }
+      if (typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      card.classList.remove('pulse-highlight');
+      void card.offsetWidth;
+      card.classList.add('pulse-highlight');
+      highlightedDebtId = '';
     } finally {
       openingDebt = false;
     }
-    if (window.AppStore && AppStore.waitBootstrap) await AppStore.waitBootstrap();
-    await reload(false);
-    const card = Array.prototype.find.call(
-      document.querySelectorAll('#db-list [data-debt-id]'),
-      function (el) { return el.dataset.debtId === id; }
-    );
-    if (!card) {
-      highlightedDebtId = '';
-      showBanner(NOT_FOUND_MSG);
-      Ui.toast(NOT_FOUND_MSG, null, 'warn');
-      return;
-    }
-    if (typeof card.scrollIntoView === 'function') {
-      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    card.classList.remove('pulse-highlight');
-    void card.offsetWidth;
-    card.classList.add('pulse-highlight');
-    highlightedDebtId = '';
   }
 
   function show(force) {
